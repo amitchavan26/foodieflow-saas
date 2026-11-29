@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AlertCircle, Loader2 } from "lucide-react";
+import { login } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,36 +18,9 @@ export default function LoginPage() {
     setError("");
     setIsLoading(true);
 
-    // 1. Safety check: Ensure the API URL is actually defined
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-    if (!apiUrl) {
-      setError("Configuration error: NEXT_PUBLIC_API_URL is missing. Check your .env.local or Render settings.");
-      setIsLoading(false);
-      return;
-    }
-
     try {
-      console.log("Attempting login to:", `${apiUrl}/auth/login`);
-      
-      const response = await fetch(`${apiUrl}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.message || "Invalid email or password");
-      }
-
-      const data = await response.json();
-      console.log("Login successful, token received:", data.token ? "Yes" : "No");
-      
-      // Save the JWT token to localStorage
-      localStorage.setItem("token", data.token); 
+      await login(email, password);
       window.dispatchEvent(new Event("auth-change"));
-      
-      // Redirect to home page
       router.push("/");
     } catch (err) {
       console.error("Login error details:", err);

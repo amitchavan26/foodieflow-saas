@@ -33,13 +33,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         
         String jwt = null;
         
-        // 1. Check standard Authorization header
         final String authHeader = request.getHeader("Authorization");
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             jwt = authHeader.substring(7);
-        } 
-        // 2. Fallback: Check query parameter for SSE connections
-        else {
+        } else if (request.getRequestURI() != null && request.getRequestURI().endsWith("/track")) {
             jwt = request.getParameter("token");
         }
         

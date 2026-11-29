@@ -1,0 +1,29 @@
+package com.fooddelivery.restaurant.infrastructure;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import com.fooddelivery.restaurant.domain.Restaurant;
+
+@Repository
+public interface RestaurantRepository extends JpaRepository<Restaurant, UUID> {
+
+    @Query(value = """
+        SELECT r.* FROM restaurants r
+        WHERE r.status = 'ACTIVE'
+          AND r.paused = FALSE
+          AND r.deleted_at IS NULL
+          AND ST_DWithin(r.location, ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography, :radiusMeters)
+        ORDER BY ST_Distance(r.location, ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography) ASC
+        """, nativeQuery = true)
+    List<Restaurant> findNearbyRestaurants(
+            @Param("lat") double latitude,
+            @Param("lng") double longitude,
+            @Param("radiusMeters") double radiusMeters
+    );
+}

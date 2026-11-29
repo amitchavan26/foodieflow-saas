@@ -22,7 +22,7 @@ public class MenuItemController {
     public List<MenuItemResponse> getMenuItems(@PathVariable UUID restaurantId) {
         return menuItemRepository.findByRestaurantId(restaurantId).stream()
             // Use isAvailable() instead of getIsAvailable() for Lombok booleans
-            .filter(item -> item.isAvailable()) 
+            .filter(item -> item.isAvailable() && item.getDeletedAt() == null) 
             .map(MenuItemResponse::fromEntity)
             .collect(Collectors.toList());
     }

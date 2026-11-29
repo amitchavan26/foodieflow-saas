@@ -44,8 +44,8 @@ public class JwtService {
                 .claims(extraClaims)
                 .subject(userDetails.getUsername())
                 .issuedAt(new Date(System.currentTimeMillis()))
-                .expiration(new Date(System.currentTimeMillis() + jwtExpiration))
-                .signWith(getSignInKey())
+                .expiration(new Date(System.currentTimeMillis() + 1000L * 60L * 60L * 24L)) // 24 hours
+                .signWith(getSignInKey(), Jwts.SIG.HS256) // 👈 MUST BE HS256
                 .compact();
     }
 

@@ -12,16 +12,21 @@ spring:
     properties:
       hibernate:
         jdbc:
-          time_zone: UTC # Extra safety for Hibernate
+          time_zone: UTC
   flyway:
     enabled: true
     locations: classpath:db/migration
 
 app:
   jwt:
-    secret: ${JWT_SECRET:your-super-secret-jwt-key-must-be-at-least-256-bits-long-for-hs256}
+    secret: ${JWT_SECRET:local-dev-only-change-me-must-be-at-least-256-bits-long}
     expiration: 86400000
+  cors:
+    allowed-origin-patterns: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
 
 razorpay:
-  key-id: rzp_test_TpMc0Gq1c80E1Z
-  key-secret: A00J7she3Wl35g6AL5FSmEgO
+  key-id: rzp_test_U5rGmUZrLjznSC
+  key-secret: uHJjpwocn4nW6K4nNwi8BAD0
+  webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+server:
+  port: 8081

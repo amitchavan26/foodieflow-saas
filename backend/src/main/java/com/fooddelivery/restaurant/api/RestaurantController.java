@@ -1,6 +1,7 @@
 package com.fooddelivery.restaurant.api;
 
 import com.fooddelivery.restaurant.domain.Restaurant;
+import com.fooddelivery.restaurant.domain.RestaurantStatus;
 import com.fooddelivery.restaurant.api.dto.RestaurantResponse;
 import com.fooddelivery.restaurant.infrastructure.RestaurantRepository;
 import lombok.RequiredArgsConstructor;
@@ -32,7 +33,9 @@ public class RestaurantController {
         } else {
             // Fallback to all active restaurants
             restaurants = restaurantRepository.findAll().stream()
-                .filter(r -> "ACTIVE".equals(r.getStatus().name())) // Adjust if your enum is different
+                .filter(r -> r.getStatus() == RestaurantStatus.ACTIVE
+                        && !r.isPaused()
+                        && r.getDeletedAt() == null)
                 .toList();
         }
 

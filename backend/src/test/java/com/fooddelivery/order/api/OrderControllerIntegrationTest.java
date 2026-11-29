@@ -2,6 +2,7 @@ package com.fooddelivery.order.api;
 
 import com.fooddelivery.order.domain.Order;
 import com.fooddelivery.order.domain.OrderStatus;
+import com.fooddelivery.order.application.OrderHistoryService;
 import com.fooddelivery.order.infrastructure.OrderRepository;
 import com.fooddelivery.restaurant.domain.Restaurant;
 import com.fooddelivery.restaurant.infrastructure.RestaurantRepository;
@@ -28,6 +29,7 @@ public class OrderControllerIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private RestaurantRepository restaurantRepository;
     @Autowired private OrderRepository orderRepository;
+    private final OrderHistoryService orderHistoryService;
 
     private UUID restA_Id;
     private UUID restB_Id;

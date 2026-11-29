@@ -1,0 +1,13 @@
+package com.fooddelivery.payment.application;
+
+import java.util.UUID;
+
+public interface PaymentGateway {
+
+    PspOrder createOrder(UUID internalOrderId, long amountInCents);
+
+    boolean verifyWebhookSignature(String payload, String signature);
+
+    record PspOrder(String pspOrderId, long amountInCents, String currency, String publicKeyId) {
+    }
+}

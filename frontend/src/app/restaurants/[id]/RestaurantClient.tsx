@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 import { createOrder, fetchMenuItems } from "@/lib/api";
+import { getToken } from "@/lib/auth";
 import RazorpayCheckout from "@/components/RazorpayCheckout";
 import { Button } from "@/components/ui/button";
 import { AlertCircle, ShoppingCart, CheckCircle, Loader2 } from "lucide-react";
@@ -49,7 +50,7 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
   }, [restaurantId]);
 
   const handleAddToCart = (item: MenuItem) => {
-    addItem({ id: item.id, name: item.name, priceInCents: item.priceInCents });
+    addItem({ id: item.id, name: item.name, priceInCents: item.priceInCents }, restaurantId);
   };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
@@ -57,6 +58,10 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
     setAddressError("");
     setOrderError(null);
   
+    if (!getToken()) {
+      router.push("/login");
+      return;
+    }
     if (!deliveryAddress.trim()) {
       setAddressError("Delivery address is required");
       return;
@@ -90,7 +95,7 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
       <main className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-6 text-center">
         <CheckCircle className="mb-4 h-16 w-16 text-green-500" />
         <h2 className="mb-2 text-2xl font-bold text-gray-900">Order Placed Successfully!</h2>
-        <p className="mb-6 text-gray-600">The restaurant has received your order and will start preparing it shortly.</p>
+        <p className="mb-6 text-gray-600">Payment is confirmed when Razorpay notifies us. Tracking will update from Pending payment to Paid.</p>
         <Button onClick={() => router.push("/")} variant="primary">Back to Home</Button>
       </main>
     );

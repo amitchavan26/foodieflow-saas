@@ -10,26 +10,38 @@ export type CartItem = {
 };
 
 type CartContextType = {
+  restaurantId: string | null;
   items: CartItem[];
-  addItem: (item: Omit<CartItem, "quantity">) => void;
+  addItem: (item: Omit<CartItem, "quantity">, restaurantId: string) => void;
   removeItem: (id: string) => void;
   clearCart: () => void;
   totalInCents: number;
 };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
+const CART_KEY = "foodieflow-cart";
+
+type PersistedCart = {
+  restaurantId: string | null;
+  items: CartItem[];
+};
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  // 1. Start with an empty array to prevent build-time/SSR errors
+  const [restaurantId, setRestaurantId] = useState<string | null>(null);
   const [items, setItems] = useState<CartItem[]>([]);
   const [isHydrated, setIsHydrated] = useState(false);
 
-  // 2. Load from localStorage ONLY on the client side after the component mounts
   useEffect(() => {
-    const savedCart = localStorage.getItem("foodieflow-cart");
+    const savedCart = localStorage.getItem(CART_KEY);
     if (savedCart) {
       try {
-        setItems(JSON.parse(savedCart));
+        const parsed = JSON.parse(savedCart) as PersistedCart | CartItem[];
+        if (Array.isArray(parsed)) {
+          setItems(parsed);
+        } else {
+          setRestaurantId(parsed.restaurantId ?? null);
+          setItems(parsed.items ?? []);
+        }
       } catch (e) {
         console.error("Failed to parse cart from localStorage", e);
       }
@@ -37,40 +49,54 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setIsHydrated(true);
   }, []);
 
-  // 3. Save to localStorage whenever items change (but only after hydration)
   useEffect(() => {
     if (isHydrated) {
-      localStorage.setItem("foodieflow-cart", JSON.stringify(items));
+      localStorage.setItem(CART_KEY, JSON.stringify({ restaurantId, items }));
     }
-  }, [items, isHydrated]);
+  }, [items, restaurantId, isHydrated]);
 
-  const addItem = (newItem: Omit<CartItem, "quantity">) => {
-    setItems((prev) => {
-      const existing = prev.find((item) => item.id === newItem.id);
-      if (existing) {
-        return prev.map((item) =>
-          item.id === newItem.id ? { ...item, quantity: item.quantity + 1 } : item
-        );
+  const addItem = (newItem: Omit<CartItem, "quantity">, nextRestaurantId: string) => {
+    setRestaurantId((currentRestaurantId) => {
+      if (currentRestaurantId && currentRestaurantId !== nextRestaurantId) {
+        setItems([{ ...newItem, quantity: 1 }]);
+        return nextRestaurantId;
       }
-      return [...prev, { ...newItem, quantity: 1 }];
+      setItems((prev) => {
+        const existing = prev.find((item) => item.id === newItem.id);
+        if (existing) {
+          return prev.map((item) =>
+            item.id === newItem.id ? { ...item, quantity: item.quantity + 1 } : item
+          );
+        }
+        return [...prev, { ...newItem, quantity: 1 }];
+      });
+      return nextRestaurantId;
     });
   };
 
   const removeItem = (id: string) => {
-    setItems((prev) => prev.filter((item) => item.id !== id));
+    setItems((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      if (next.length === 0) {
+        setRestaurantId(null);
+      }
+      return next;
+    });
   };
 
-  const clearCart = () => setItems([]);
+  const clearCart = () => {
+    setItems([]);
+    setRestaurantId(null);
+  };
 
   const totalInCents = items.reduce((sum, item) => sum + item.priceInCents * item.quantity, 0);
 
-  // Prevent rendering children until localStorage is loaded to avoid UI flickering
   if (!isHydrated) {
-    return null; // Or return a loading spinner
+    return null;
   }
 
   return (
-    <CartContext.Provider value={{ items, addItem, removeItem, clearCart, totalInCents }}>
+    <CartContext.Provider value={{ restaurantId, items, addItem, removeItem, clearCart, totalInCents }}>
       {children}
     </CartContext.Provider>
   );

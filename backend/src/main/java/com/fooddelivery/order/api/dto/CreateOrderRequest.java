@@ -1,12 +1,13 @@
 package com.fooddelivery.order.api.dto;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
 
 public record CreateOrderRequest(
-    @NotNull(message = "Delivery address is required")
+    @NotBlank(message = "Delivery address is required")
     String deliveryAddress,
 
     @NotEmpty(message = "Order must contain at least one item")

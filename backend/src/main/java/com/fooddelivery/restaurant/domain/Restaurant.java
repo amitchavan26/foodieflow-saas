@@ -2,8 +2,9 @@ package com.fooddelivery.restaurant.domain;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.UUID;
+
 import org.locationtech.jts.geom.Point;
-import jakarta.persistence.Column;
 
 import com.fooddelivery.common.persistence.BaseAuditedEntity;
 
@@ -22,6 +23,9 @@ import lombok.Setter;
 @Setter
 @NoArgsConstructor
 public class Restaurant extends BaseAuditedEntity {
+
+    @Column(name = "owner_user_id", nullable = false)
+    private UUID ownerUserId;
 
     @Column(nullable = false, length = 200)
     private String name;

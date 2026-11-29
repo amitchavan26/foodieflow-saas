@@ -1,12 +1,17 @@
 package com.fooddelivery.common.security;
 
-import com.fooddelivery.user.infrastructure.UserRepository;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.stereotype.Service;
 import java.util.UUID;
 
-@Slf4j
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.fooddelivery.user.infrastructure.UserRepository;
+
+import lombok.RequiredArgsConstructor;
+
 @Service
 @RequiredArgsConstructor
 public class CurrentUserService {
@@ -14,12 +19,16 @@ public class CurrentUserService {
     private final UserRepository userRepository;
 
     public UUID getCurrentUserId() {
-        // TEMPORARY HARDCODE FOR TESTING STRIPE FLOW
-        // We will fix the real JWT extraction in the next step!
-        log.warn("USING HARDCODED CUSTOMER ID FOR TESTING. Real auth will be restored later.");
-        
-        return userRepository.findByEmail("customer@test.com")
-            .map(user -> user.getId())
-            .orElseThrow(() -> new IllegalStateException("Hardcoded test user 'customer@test.com' not found in database. Did the seeder run?"));
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication.getPrincipal() == null
+                || "anonymousUser".equals(authentication.getPrincipal())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+
+        return userRepository.findByEmail(authentication.getName())
+                .map(user -> user.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
     }
 }

@@ -1,62 +1,64 @@
 package com.fooddelivery.order.api;
 
-import com.fooddelivery.order.application.OrderTrackingService;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import com.fooddelivery.common.security.JwtService; // Adjust import if needed
-
-import java.io.IOException;
+import java.util.List;
 import java.util.UUID;
 
-@Slf4j
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import com.fooddelivery.common.security.CurrentUserService;
+import com.fooddelivery.order.api.dto.CreateOrderRequest;
+import com.fooddelivery.order.api.dto.CreateOrderResponse;
+import com.fooddelivery.order.api.dto.OrderResponse;
+import com.fooddelivery.order.application.OrderService;
+import com.fooddelivery.order.application.OrderTrackingService;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+
 @RestController
-@RequestMapping("/api/v1/orders")
+@RequestMapping("/api/v1")
 @RequiredArgsConstructor
 public class OrderController {
 
+    private final OrderService orderService;
     private final OrderTrackingService trackingService;
-    private final JwtService jwtService;
-    private final UserDetailsService userDetailsService;
+    private final CurrentUserService currentUserService;
 
-    // ... (keep your existing createOrder method here) ...
+    @PostMapping("/restaurants/{restaurantId}/orders")
+    @PreAuthorize("isAuthenticated()")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CreateOrderResponse createOrder(
+            @PathVariable UUID restaurantId,
+            @Valid @RequestBody CreateOrderRequest request
+    ) {
+        return orderService.createOrder(restaurantId, currentUserService.getCurrentUserId(), request);
+    }
 
-    @GetMapping(value = "/{orderId}/track", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter trackOrder(@PathVariable UUID orderId, @RequestParam("token") String token) {
-        log.info("🚀 SSE Track endpoint hit for order: {}", orderId);
-        
-        try {
-            // 1. Manually validate the token (bypasses GlobalExceptionHandler JSON issues)
-            String userEmail = jwtService.extractUsername(token);
-            UserDetails userDetails = userDetailsService.loadUserByUsername(userEmail);
-            
-            if (userEmail == null || !jwtService.isTokenValid(token, userDetails)) {
-                throw new RuntimeException("Invalid or expired token");
-            }
+    @GetMapping("/orders/my-orders")
+    @PreAuthorize("isAuthenticated()")
+    public List<OrderResponse> myOrders() {
+        return orderService.listMyOrders(currentUserService.getCurrentUserId());
+    }
 
-            // 2. Start tracking
-            SseEmitter emitter = trackingService.createEmitter(orderId);
-            trackingService.simulateRestaurantWorkflow(orderId);
-            return emitter;
-            
-        } catch (Exception e) {
-            log.error("💥 Tracking failed for {}: {}", orderId, e.getMessage());
-            
-            // 3. Safely return an SSE error event instead of throwing
-            SseEmitter errorEmitter = new SseEmitter(0L);
-            try {
-                errorEmitter.send(SseEmitter.event()
-                        .name("error")
-                        .data("Tracking failed: " + e.getMessage()));
-                errorEmitter.completeWithError(e);
-            } catch (IOException ioException) {
-                log.error("Failed to send SSE error event", ioException);
-            }
-            return errorEmitter;
-        }
+    @GetMapping("/orders/{orderId}")
+    @PreAuthorize("isAuthenticated()")
+    public OrderResponse getOrder(@PathVariable UUID orderId) {
+        return orderService.getMyOrder(orderId, currentUserService.getCurrentUserId());
+    }
+
+    @GetMapping(value = "/orders/{orderId}/track", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public SseEmitter trackOrder(@PathVariable UUID orderId) {
+        return trackingService.subscribe(orderId, currentUserService.getCurrentUserId());
     }
 }

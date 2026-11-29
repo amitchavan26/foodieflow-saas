@@ -1,15 +1,21 @@
 package com.fooddelivery.order.domain;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
 import com.fooddelivery.common.persistence.BaseAuditedEntity;
+
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import java.util.UUID;
 
 @Entity
 @Table(name = "orders")
@@ -36,4 +42,22 @@ public class Order extends BaseAuditedEntity {
 
     @Column(name = "delivery_address", nullable = false, columnDefinition = "TEXT")
     private String deliveryAddress;
+
+    @Column(name = "psp_order_id", length = 64)
+    private String pspOrderId;
+
+    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<OrderItem> items = new ArrayList<>();
+
+    public void addItem(OrderItem item) {
+        items.add(item);
+    }
+
+    public boolean markPaid() {
+        if (status != OrderStatus.PENDING_PAYMENT) {
+            return false;
+        }
+        status = OrderStatus.PAID;
+        return true;
+    }
 }

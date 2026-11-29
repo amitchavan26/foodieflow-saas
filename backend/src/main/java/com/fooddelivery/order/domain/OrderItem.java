@@ -40,6 +40,23 @@ public class OrderItem extends BaseAuditedEntity {
     protected OrderItem() {
     }
 
+    public static OrderItem snapshot(
+            Order order,
+            UUID menuItemId,
+            String nameSnapshot,
+            long unitPriceInCents,
+            int quantity
+    ) {
+        OrderItem item = new OrderItem();
+        item.order = order;
+        item.restaurantId = order.getRestaurantId();
+        item.menuItemId = menuItemId;
+        item.nameSnapshot = nameSnapshot;
+        item.unitPriceInCents = unitPriceInCents;
+        item.quantity = quantity;
+        return item;
+    }
+
     public UUID getRestaurantId() {
         return restaurantId;
     }
@@ -62,5 +79,9 @@ public class OrderItem extends BaseAuditedEntity {
 
     public String getNotes() {
         return notes;
+    }
+
+    public long lineTotalInCents() {
+        return unitPriceInCents * (long) quantity;
     }
 }

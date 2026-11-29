@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { LogOut, ShoppingBag, Package } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, ShoppingBag } from "lucide-react";
 import { useCart } from "@/context/CartContext";
+import { getToken, removeToken } from "@/lib/auth";
 
 export default function Navbar() {
   const router = useRouter();
@@ -16,7 +17,7 @@ export default function Navbar() {
 
   useEffect(() => {
     const syncAuth = () => {
-      setIsLoggedIn(Boolean(localStorage.getItem("token")));
+      setIsLoggedIn(Boolean(getToken()));
     };
 
     syncAuth();
@@ -32,14 +33,13 @@ export default function Navbar() {
   }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem("token");
+    removeToken();
     localStorage.removeItem("foodieflow-cart");
     clearCart();
     window.dispatchEvent(new Event("auth-change"));
     router.push("/login");
   };
 
-  // Keep the auth pages clean and focused
   if (pathname.startsWith("/login") || pathname.startsWith("/register")) {
     return null;
   }
@@ -61,6 +61,13 @@ export default function Navbar() {
             <span className="h-8 w-24 animate-pulse rounded-md bg-gray-100" />
           ) : isLoggedIn ? (
             <>
+              <Link
+                href="/profile/orders"
+                className="flex items-center gap-2 rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50"
+              >
+                <Package className="h-4 w-4" />
+                My orders
+              </Link>
               <span className="hidden rounded-full bg-orange-50 px-3 py-1 text-orange-700 sm:inline">
                 {items.length > 0
                   ? `${items.length} in cart · ₹${(totalInCents / 100).toFixed(2)}`

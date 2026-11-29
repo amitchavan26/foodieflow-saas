@@ -1,8 +1,37 @@
 import { getToken, setToken } from "@/lib/auth";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1").replace(/\/$/, "");
 
-// Helper to get default headers with auth
+export type CreateOrderPayload = {
+  deliveryAddress: string;
+  items: { menuItemId: string; quantity: number }[];
+};
+
+export type CreateOrderResponse = {
+  orderId: string;
+  razorpayOrderId: string;
+  amount: number;
+  currency: string;
+  keyId: string;
+  name: string;
+  description: string;
+};
+
+export type OrderHistoryItem = {
+  name: string;
+  quantity: number;
+  priceInCents: number;
+};
+
+export type OrderHistory = {
+  id: string;
+  status: string;
+  totalInCents: number;
+  deliveryAddress: string;
+  createdAt: string;
+  items: OrderHistoryItem[];
+};
+
 function getHeaders() {
   const headers: HeadersInit = {
     "Content-Type": "application/json",
@@ -14,22 +43,17 @@ function getHeaders() {
   return headers;
 }
 
- export async function fetchRestaurants(lat?: number, lng?: number, radiusMeters: number = 5000) {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL;
-  
-  // 1. Safety check: throw a clear error if the env var is missing
-  if (!baseUrl) {
-    throw new Error("NEXT_PUBLIC_API_URL is not defined. Check your .env.local or Render settings.");
-  }
+async function readError(response: Response, fallback: string) {
+  const errorData = await response.json().catch(() => ({}));
+  return (errorData as { message?: string }).message || fallback;
+}
 
-  // 2. Remove trailing slash if it exists to prevent double slashes (e.g., //restaurants)
-  const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  const url = new URL(`${cleanBaseUrl}/restaurants`);
-
+export async function fetchRestaurants(lat?: number, lng?: number, radiusMeters: number = 5000) {
+  const url = new URL(`${API_BASE_URL}/restaurants`);
   if (lat !== undefined && lng !== undefined) {
-    url.searchParams.append('lat', lat.toString());
-    url.searchParams.append('lng', lng.toString());
-    url.searchParams.append('radiusMeters', radiusMeters.toString());
+    url.searchParams.append("lat", lat.toString());
+    url.searchParams.append("lng", lng.toString());
+    url.searchParams.append("radiusMeters", radiusMeters.toString());
   }
 
   const response = await fetch(url.toString(), {
@@ -38,30 +62,59 @@ function getHeaders() {
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.message || "Failed to fetch restaurants");
+    throw new Error(await readError(response, "Failed to fetch restaurants"));
   }
 
   return response.json();
 }
 
-export async function createOrder(restaurantId: string, payload: any) {
-  const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/restaurants/${restaurantId}/orders`, {
+export async function createOrder(restaurantId: string, payload: CreateOrderPayload): Promise<CreateOrderResponse> {
+  const response = await fetch(`${API_BASE_URL}/restaurants/${restaurantId}/orders`, {
     method: "POST",
-    headers: {
-      ...getHeaders(),
-      "Content-Type": "application/json",
-    },
+    headers: getHeaders(),
     body: JSON.stringify(payload),
   });
 
+  if (response.status === 401) {
+    throw new Error("Unauthorized");
+  }
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.message || "Failed to create order");
+    throw new Error(await readError(response, "Failed to create order"));
   }
 
-  // Backend now returns { clientSecret: "..." }
-  return response.json(); 
+  return response.json();
+}
+
+export async function fetchMyOrders(): Promise<OrderHistory[]> {
+  const response = await fetch(`${API_BASE_URL}/orders/my-orders`, {
+    headers: getHeaders(),
+    cache: "no-store",
+  });
+
+  if (response.status === 401) {
+    throw new Error("Unauthorized");
+  }
+  if (!response.ok) {
+    throw new Error(await readError(response, "Failed to fetch orders"));
+  }
+
+  return response.json();
+}
+
+export async function fetchOrder(orderId: string): Promise<OrderHistory> {
+  const response = await fetch(`${API_BASE_URL}/orders/${orderId}`, {
+    headers: getHeaders(),
+    cache: "no-store",
+  });
+
+  if (response.status === 401) {
+    throw new Error("Unauthorized");
+  }
+  if (!response.ok) {
+    throw new Error(await readError(response, "Failed to fetch order"));
+  }
+
+  return response.json();
 }
 
 export async function login(email: string, password: string) {
@@ -72,25 +125,27 @@ export async function login(email: string, password: string) {
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.message || "Login failed");
+    throw new Error(await readError(response, "Login failed"));
   }
 
   const data = await response.json();
-  setToken(data.token); // Save the JWT (Now works because we imported it!)
+  setToken(data.token);
   return data;
 }
 
 export async function fetchMenuItems(restaurantId: string) {
-  const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/restaurants/${restaurantId}/menu-items`, {
+  const response = await fetch(`${API_BASE_URL}/restaurants/${restaurantId}/menu-items`, {
     headers: getHeaders(),
     cache: "no-store",
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.message || "Failed to fetch menu items");
+    throw new Error(await readError(response, "Failed to fetch menu items"));
   }
 
   return response.json();
+}
+
+export function getApiBaseUrl() {
+  return API_BASE_URL;
 }
