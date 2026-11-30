@@ -1,6 +1,7 @@
 package com.fooddelivery.restaurant.infrastructure;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -20,10 +21,14 @@ public interface RestaurantRepository extends JpaRepository<Restaurant, UUID> {
           AND r.deleted_at IS NULL
           AND ST_DWithin(r.location, ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography, :radiusMeters)
         ORDER BY ST_Distance(r.location, ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)::geography) ASC
+        LIMIT 50
         """, nativeQuery = true)
     List<Restaurant> findNearbyRestaurants(
             @Param("lat") double latitude,
             @Param("lng") double longitude,
             @Param("radiusMeters") double radiusMeters
     );
+
+    Optional<Restaurant> findBySlug(String slug);
 }
+

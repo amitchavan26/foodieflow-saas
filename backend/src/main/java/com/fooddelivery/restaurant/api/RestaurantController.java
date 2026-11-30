@@ -4,11 +4,15 @@ import com.fooddelivery.restaurant.domain.Restaurant;
 import com.fooddelivery.restaurant.domain.RestaurantStatus;
 import com.fooddelivery.restaurant.api.dto.RestaurantResponse;
 import com.fooddelivery.restaurant.infrastructure.RestaurantRepository;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -19,14 +23,26 @@ public class RestaurantController {
 
     private final RestaurantRepository restaurantRepository;
 
+    // Validation constants
+    private static final double MIN_LAT = -90.0;
+    private static final double MAX_LAT = 90.0;
+    private static final double MIN_LNG = -180.0;
+    private static final double MAX_LNG = 180.0;
+    private static final double MAX_RADIUS_METERS = 50_000.0; // 50km max
+
     @GetMapping
     public List<RestaurantResponse> getRestaurants(
             @RequestParam(required = false) Double lat,
             @RequestParam(required = false) Double lng,
             @RequestParam(defaultValue = "5000") Double radiusMeters) {
         
+        // Validate coordinates if provided
+        if (lat != null && lng != null) {
+            validateCoordinates(lat, lng, radiusMeters);
+        }
+
         List<Restaurant> restaurants;
-        
+
         // If lat and lng are provided, use the geospatial query
         if (lat != null && lng != null) {
             restaurants = restaurantRepository.findNearbyRestaurants(lat, lng, radiusMeters);
@@ -42,5 +58,20 @@ public class RestaurantController {
         return restaurants.stream()
             .map(RestaurantResponse::fromEntity)
             .collect(Collectors.toList());
+    }
+
+    private void validateCoordinates(double lat, double lng, double radiusMeters) {
+        if (lat < MIN_LAT || lat > MAX_LAT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Invalid latitude: must be between " + MIN_LAT + " and " + MAX_LAT);
+        }
+        if (lng < MIN_LNG || lng > MAX_LNG) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Invalid longitude: must be between " + MIN_LNG + " and " + MAX_LNG);
+        }
+        if (radiusMeters <= 0 || radiusMeters > MAX_RADIUS_METERS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Invalid radius: must be between 1 and " + MAX_RADIUS_METERS + " meters");
+        }
     }
 }
