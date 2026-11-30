@@ -44,6 +44,17 @@ export type OrderHistory = {
   items: OrderHistoryItem[];
 };
 
+export type PaginatedOrdersResponse = {
+  content: OrderHistory[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  first: boolean;
+  last: boolean;
+  empty: boolean;
+};
+
 function getHeaders() {
   const headers: HeadersInit = {
     "Content-Type": "application/json",
@@ -107,8 +118,15 @@ export async function createOrder(
   return response.json();
 }
 
-export async function fetchMyOrders(): Promise<OrderHistory[]> {
-  const response = await fetch(`${API_BASE_URL}/orders/my-orders`, {
+export async function fetchMyOrders(
+  page: number = 0,
+  size: number = 20,
+): Promise<PaginatedOrdersResponse> {
+  const url = new URL(`${API_BASE_URL}/orders/my-orders`);
+  url.searchParams.append("page", page.toString());
+  url.searchParams.append("size", size.toString());
+
+  const response = await fetch(url.toString(), {
     headers: getHeaders(),
     cache: "no-store",
   });
