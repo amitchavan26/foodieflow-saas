@@ -1,7 +1,19 @@
 import { getToken, setToken } from "@/lib/auth";
 
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1").replace(/\/$/, "");
+function getApiBaseUrlEnv() {
+  const url = process.env.NEXT_PUBLIC_API_URL;
+  if (!url || url.trim() === "") {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error(
+        "FATAL: NEXT_PUBLIC_API_URL environment variable is missing in production.",
+      );
+    }
+    return "http://localhost:8081/api/v1";
+  }
+  return url.replace(/\/$/, "");
+}
 
+const API_BASE_URL = getApiBaseUrlEnv();
 export type CreateOrderPayload = {
   deliveryAddress: string;
   items: { menuItemId: string; quantity: number }[];
@@ -48,7 +60,11 @@ async function readError(response: Response, fallback: string) {
   return (errorData as { message?: string }).message || fallback;
 }
 
-export async function fetchRestaurants(lat?: number, lng?: number, radiusMeters: number = 5000) {
+export async function fetchRestaurants(
+  lat?: number,
+  lng?: number,
+  radiusMeters: number = 5000,
+) {
   const url = new URL(`${API_BASE_URL}/restaurants`);
   if (lat !== undefined && lng !== undefined) {
     url.searchParams.append("lat", lat.toString());
@@ -68,12 +84,18 @@ export async function fetchRestaurants(lat?: number, lng?: number, radiusMeters:
   return response.json();
 }
 
-export async function createOrder(restaurantId: string, payload: CreateOrderPayload): Promise<CreateOrderResponse> {
-  const response = await fetch(`${API_BASE_URL}/restaurants/${restaurantId}/orders`, {
-    method: "POST",
-    headers: getHeaders(),
-    body: JSON.stringify(payload),
-  });
+export async function createOrder(
+  restaurantId: string,
+  payload: CreateOrderPayload,
+): Promise<CreateOrderResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/restaurants/${restaurantId}/orders`,
+    {
+      method: "POST",
+      headers: getHeaders(),
+      body: JSON.stringify(payload),
+    },
+  );
 
   if (response.status === 401) {
     throw new Error("Unauthorized");
@@ -134,10 +156,13 @@ export async function login(email: string, password: string) {
 }
 
 export async function fetchMenuItems(restaurantId: string) {
-  const response = await fetch(`${API_BASE_URL}/restaurants/${restaurantId}/menu-items`, {
-    headers: getHeaders(),
-    cache: "no-store",
-  });
+  const response = await fetch(
+    `${API_BASE_URL}/restaurants/${restaurantId}/menu-items`,
+    {
+      headers: getHeaders(),
+      cache: "no-store",
+    },
+  );
 
   if (!response.ok) {
     throw new Error(await readError(response, "Failed to fetch menu items"));
