@@ -40,6 +40,9 @@ public class OrderService implements OrderPaymentService {
     private final ApplicationEventPublisher eventPublisher;
     private final OrderTrackingService trackingService;
 
+    // Maximum order total: 100,000 cents = $1,000 USD (reasonable limit)
+    private static final long MAX_ORDER_TOTAL_CENTS = 100_000L;
+
     @Transactional
     public CreateOrderResponse createOrder(UUID restaurantId, UUID customerUserId, CreateOrderRequest request) {
         var restaurant = menuCatalogQuery.findOrderableRestaurant(restaurantId)
@@ -78,6 +81,12 @@ public class OrderService implements OrderPaymentService {
             );
             order.addItem(item);
             total += item.lineTotalInCents();
+
+            // Check for order total overflow or excessive amount
+            if (total > MAX_ORDER_TOTAL_CENTS) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Order total exceeds maximum allowed amount");
+            }
         }
         if (total <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order total must be greater than zero");
