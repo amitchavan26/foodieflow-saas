@@ -29,7 +29,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final Map<String, RateLimitConfig> LIMITS = Map.of(
         "/api/v1/auth/login", new RateLimitConfig(5, 60),      // 5 req/min
         "/api/v1/auth/register", new RateLimitConfig(3, 60),   // 3 req/min
-        "/api/v1/auth/logout", new RateLimitConfig(10, 60)     // 10 req/min
+        "/api/v1/auth/logout", new RateLimitConfig(10, 60),     // 10 req/min
+        "/api/v1/restaurants/*/orders", new RateLimitConfig(10, 60) // 10 orders/min per IP
     );
 
     // In-memory store: ip:endpoint -> request timestamps
@@ -40,7 +41,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         
         String path = request.getRequestURI();
-        RateLimitConfig config = LIMITS.get(path);
+        RateLimitConfig config = findMatchingConfig(path);
         
         // No limit configured for this path - pass through
         if (config == null) {
@@ -84,6 +85,32 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * Find matching rate limit config for the given path.
+     * Supports wildcard patterns like /api/v1/restaurants/{id}/orders
+     */
+    private RateLimitConfig findMatchingConfig(String path) {
+        // First try exact match
+        RateLimitConfig config = LIMITS.get(path);
+        if (config != null) {
+            return config;
+        }
+        
+        // Then try wildcard patterns
+        for (Map.Entry<String, RateLimitConfig> entry : LIMITS.entrySet()) {
+            String pattern = entry.getKey();
+            if (pattern.contains("*")) {
+                // Convert wildcard pattern to regex
+                String regex = pattern.replace(".", "\\.").replace("*", "[^/]+");
+                if (path.matches(regex)) {
+                    return entry.getValue();
+                }
+            }
+        }
+        
+        return null;
     }
 
     private String getClientIp(HttpServletRequest request) {
