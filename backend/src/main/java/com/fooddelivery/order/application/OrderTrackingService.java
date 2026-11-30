@@ -1,12 +1,15 @@
 package com.fooddelivery.order.application;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.http.HttpStatus;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -24,58 +27,70 @@ import lombok.extern.slf4j.Slf4j;
 public class OrderTrackingService {
 
     private final OrderRepository orderRepository;
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4);
     private final Map<UUID, SseEmitter> emitters = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastActivity = new ConcurrentHashMap<>();
+
+    // Heartbeat interval - 15 seconds to keep connection alive
+    private static final long HEARTBEAT_INTERVAL_MS = 15_000L;
+    // Connection timeout - 1 hour
+    private static final long CONNECTION_TIMEOUT_MS = 3_600_000L;
 
     public SseEmitter subscribe(UUID orderId, UUID customerUserId) {
         Order order = orderRepository.findByIdAndCustomerUserId(orderId, customerUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
 
-        SseEmitter emitter = new SseEmitter(3_600_000L);
+        SseEmitter emitter = new SseEmitter(CONNECTION_TIMEOUT_MS);
         SseEmitter previous = emitters.put(orderId, emitter);
         if (previous != null) {
             previous.complete();
         }
 
-        emitter.onCompletion(() -> emitters.remove(orderId, emitter));
-        emitter.onTimeout(() -> emitters.remove(orderId, emitter));
-        emitter.onError(e -> emitters.remove(orderId, emitter));
+        // Track last activity for cleanup
+        lastActivity.put(orderId, System.currentTimeMillis());
+
+        emitter.onCompletion(() -> {
+            emitters.remove(orderId, emitter);
+            lastActivity.remove(orderId);
+            log.debug("SSE connection completed for order {}", orderId);
+        });
+        emitter.onTimeout(() -> {
+            emitters.remove(orderId, emitter);
+            lastActivity.remove(orderId);
+            log.debug("SSE connection timed out for order {}", orderId);
+        });
+        emitter.onError(e -> {
+            emitters.remove(orderId, emitter);
+            lastActivity.remove(orderId);
+            log.warn("SSE connection error for order {}: {}", orderId, e.getMessage());
+        });
 
         // 1. Emit initial status immediately
         emit(emitter, order.getStatus(), messageFor(order.getStatus()));
         
-        // 2. Start the background simulation automatically!
-        simulateRestaurantWorkflow(orderId);
-        
+        // 2. Schedule heartbeat to keep connection alive
+        scheduleHeartbeat(orderId, emitter);
         return emitter;
     }
 
-    @Async
-    public void simulateRestaurantWorkflow(UUID orderId) {
-        log.info("🚀 Starting restaurant workflow simulation for order: {}", orderId);
-        try {
-            // Wait 3 seconds, then move to PREPARING
-            Thread.sleep(3000);
-            emitStatus(orderId, OrderStatus.PREPARING, "The restaurant is preparing your order. 👨‍🍳");
-
-            // Wait 5 seconds, then move to READY
-            Thread.sleep(5000);
-            emitStatus(orderId, OrderStatus.READY, "Your order is ready! Assigning a delivery partner. 📦");
-
-            // Wait 4 seconds, then move to OUT_FOR_DELIVERY
-            Thread.sleep(4000);
-            emitStatus(orderId, OrderStatus.OUT_FOR_DELIVERY, "Your order is on the way! 🛵");
-
-            // Wait 5 seconds, then move to DELIVERED
-            Thread.sleep(5000);
-            emitStatus(orderId, OrderStatus.DELIVERED, "Delivered. Enjoy your meal! 🍕");
-
-            log.info("✅ Workflow simulation completed for order: {}", orderId);
-        } catch (InterruptedException e) {
-            log.error("Workflow simulation interrupted for order {}", orderId, e);
-            Thread.currentThread().interrupt();
-        } catch (Exception e) {
-            log.error("Unexpected error in workflow simulation for order {}", orderId, e);
+    private void scheduleHeartbeat(UUID orderId, SseEmitter emitter) {
+        scheduler.scheduleAtFixedRate(() -> {
+            if (emitters.get(orderId) == null) {
+                // Connection closed, stop heartbeat
+                return;
+            }
+            try {
+                // Send heartbeat event
+            emitter.send(SseEmitter.event()
+                        .name("heartbeat")
+                        .data(Map.of("timestamp", Instant.now().toEpochMilli())));
+                lastActivity.put(orderId, System.currentTimeMillis());
+        } catch (IOException e) {
+                log.debug("Heartbeat failed for order {}: {}", orderId, e.getMessage());
+                emitters.remove(orderId, emitter);
+                lastActivity.remove(orderId);
         }
+        }, HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS);
     }
 
     public void emitStatus(UUID orderId, OrderStatus status, String message) {
@@ -84,18 +99,11 @@ public class OrderTrackingService {
             log.warn("No active emitter found for order {}", orderId);
             return;
         }
-        
-        // Update the database so the status persists
-        orderRepository.findById(orderId).ifPresent(order -> {
-            order.setStatus(status);
-            orderRepository.save(order);
-        });
-
         emit(emitter, status, message);
-        
         if (status == OrderStatus.DELIVERED || status == OrderStatus.CANCELLED) {
             emitter.complete();
             emitters.remove(orderId);
+            lastActivity.remove(orderId);
         }
     }
 
