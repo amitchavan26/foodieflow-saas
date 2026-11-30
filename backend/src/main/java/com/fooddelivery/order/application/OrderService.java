@@ -7,6 +7,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -100,10 +102,9 @@ public class OrderService implements OrderPaymentService {
     }
 
     @Transactional(readOnly = true)
-    public List<OrderResponse> listMyOrders(UUID customerUserId) {
-        return orderRepository.findByCustomerUserIdOrderByCreatedAtDesc(customerUserId).stream()
-                .map(OrderResponse::fromEntity)
-                .toList();
+    public Page<OrderResponse> listMyOrders(UUID customerUserId, Pageable pageable) {
+        return orderRepository.findByCustomerUserIdOrderByCreatedAtDesc(customerUserId, pageable)
+                .map(OrderResponse::fromEntity);
     }
 
     @Transactional(readOnly = true)
@@ -147,3 +148,4 @@ public class OrderService implements OrderPaymentService {
         );
     }
 }
+
