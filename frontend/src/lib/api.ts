@@ -14,6 +14,10 @@ function getApiBaseUrlEnv() {
 }
 
 const API_BASE_URL = getApiBaseUrlEnv();
+
+// CSRF token storage
+let csrfToken: string | null = null;
+
 export type CreateOrderPayload = {
   deliveryAddress: string;
   items: { menuItemId: string; quantity: number }[];
@@ -55,7 +59,7 @@ export type PaginatedOrdersResponse = {
   empty: boolean;
 };
 
-function getHeaders() {
+function getHeaders(includeCsrf = false): HeadersInit {
   const headers: HeadersInit = {
     "Content-Type": "application/json",
   };
@@ -63,7 +67,18 @@ function getHeaders() {
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
+  if (includeCsrf && csrfToken) {
+    headers["X-CSRF-Token"] = csrfToken;
+  }
   return headers;
+}
+
+// Get CSRF token from response headers
+export function extractCsrfToken(response: Response): void {
+  const token = response.headers.get("X-CSRF-Token");
+  if (token) {
+    csrfToken = token;
+  }
 }
 
 async function readError(response: Response, fallback: string) {
@@ -88,6 +103,8 @@ export async function fetchRestaurants(
     cache: "no-store",
   });
 
+  extractCsrfToken(response);
+
   if (!response.ok) {
     throw new Error(await readError(response, "Failed to fetch restaurants"));
   }
@@ -103,10 +120,12 @@ export async function createOrder(
     `${API_BASE_URL}/restaurants/${restaurantId}/orders`,
     {
       method: "POST",
-      headers: getHeaders(),
+      headers: getHeaders(true),
       body: JSON.stringify(payload),
     },
   );
+
+  extractCsrfToken(response);
 
   if (response.status === 401) {
     throw new Error("Unauthorized");
@@ -131,6 +150,8 @@ export async function fetchMyOrders(
     cache: "no-store",
   });
 
+  extractCsrfToken(response);
+
   if (response.status === 401) {
     throw new Error("Unauthorized");
   }
@@ -146,6 +167,8 @@ export async function fetchOrder(orderId: string): Promise<OrderHistory> {
     headers: getHeaders(),
     cache: "no-store",
   });
+
+  extractCsrfToken(response);
 
   if (response.status === 401) {
     throw new Error("Unauthorized");
@@ -164,6 +187,8 @@ export async function login(email: string, password: string) {
     body: JSON.stringify({ email, password }),
   });
 
+  extractCsrfToken(response);
+
   if (!response.ok) {
     throw new Error(await readError(response, "Login failed"));
   }
@@ -181,6 +206,8 @@ export async function fetchMenuItems(restaurantId: string) {
       cache: "no-store",
     },
   );
+
+  extractCsrfToken(response);
 
   if (!response.ok) {
     throw new Error(await readError(response, "Failed to fetch menu items"));
