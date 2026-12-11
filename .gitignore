@@ -1,0 +1,22 @@
+# Build outputs
+bin/
+build/
+.gradle/
+
+# Logs and test/command output scratch files
+*.log
+*_output.txt
+test_*.txt*
+gradle_output.txt
+output.txt
+query
+hs_err*
+replay_*
+
+# Local scratch JSON and Python scripts in backend/
+backend/login_*.json
+backend/register_*.json
+backend/order_request*.json
+backend/webhook_payload*.json
+backend/generate_sig.py
+backend/test_signature.py
