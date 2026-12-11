@@ -1,0 +1,7 @@
+build/
+bin/
+.gradle/
+.idea/
+*.log
+*_output.txt
+src/main/resources/application-dev.yaml
