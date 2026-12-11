@@ -25,10 +25,14 @@ import {
 } from "@/lib/api";
 import { getToken, removeToken } from "@/lib/auth";
 
-const STATUS_CONFIG: Record<
-  string,
-  { label: string; color: string; icon: LucideIcon; bgColor: string }
-> = {
+type StatusStyle = {
+  label: string;
+  color: string;
+  icon: LucideIcon;
+  bgColor: string;
+};
+
+const STATUS_CONFIG: Record<string, StatusStyle> = {
   PENDING_PAYMENT: {
     label: "Pending Payment",
     color: "text-yellow-700",
@@ -41,11 +45,29 @@ const STATUS_CONFIG: Record<
     icon: CheckCircle,
     bgColor: "bg-blue-50 border-blue-200",
   },
+  PENDING_ACCEPTANCE: {
+    label: "Awaiting Restaurant",
+    color: "text-amber-700",
+    icon: Clock,
+    bgColor: "bg-amber-50 border-amber-200",
+  },
+  ACCEPTED: {
+    label: "Accepted",
+    color: "text-indigo-700",
+    icon: CheckCircle,
+    bgColor: "bg-indigo-50 border-indigo-200",
+  },
   PREPARING: {
     label: "Preparing",
     color: "text-orange-700",
     icon: ChefHat,
     bgColor: "bg-orange-50 border-orange-200",
+  },
+  READY: {
+    label: "Ready for Pickup",
+    color: "text-teal-700",
+    icon: Package,
+    bgColor: "bg-teal-50 border-teal-200",
   },
   OUT_FOR_DELIVERY: {
     label: "Out for Delivery",
@@ -66,6 +88,17 @@ const STATUS_CONFIG: Record<
     bgColor: "bg-red-50 border-red-200",
   },
 };
+
+function getStatusConfig(status: string): StatusStyle {
+  return (
+    STATUS_CONFIG[status] ?? {
+      label: status || "Unknown",
+      color: "text-gray-700",
+      icon: Package,
+      bgColor: "bg-gray-50 border-gray-200",
+    }
+  );
+}
 
 const PAGE_SIZE = 20;
 
@@ -226,8 +259,7 @@ export default function MyOrdersPage() {
           <>
             <div className="space-y-4">
               {orders.map((order) => {
-                const config =
-                  STATUS_CONFIG[order.status] || STATUS_CONFIG.PENDING_PAYMENT;
+                const config = getStatusConfig(order.status);
                 const StatusIcon = config.icon;
                 const isExpanded = expandedOrder === order.id;
 

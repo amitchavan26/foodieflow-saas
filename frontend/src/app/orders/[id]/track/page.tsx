@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { Suspense, useEffect, useState, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   CheckCircle,
@@ -28,6 +28,20 @@ const MAX_RECONNECT_ATTEMPTS = 5;
 const BASE_RECONNECT_DELAY_MS = 1000;
 
 export default function TrackOrderPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-gray-50 p-6 flex items-center justify-center">
+          <Loader2 className="h-8 w-8 animate-spin text-orange-600" />
+        </main>
+      }
+    >
+      <TrackOrderContent />
+    </Suspense>
+  );
+}
+
+function TrackOrderContent() {
   const params = useParams();
   const router = useRouter();
   const orderId = params.id as string;

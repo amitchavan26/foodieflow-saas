@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import "./globals.css";
 import { CartProvider } from "@/context/CartContext";
 import Navbar from "@/components/Navbar";
@@ -16,7 +17,13 @@ export default function RootLayout({
     <html lang="en">
       <body className="bg-gray-50 text-gray-900 antialiased">
         <CartProvider>
-          <Navbar />
+          <Suspense
+            fallback={
+              <header className="sticky top-0 z-40 h-[61px] border-b border-gray-200 bg-white/95" />
+            }
+          >
+            <Navbar />
+          </Suspense>
           {children}
         </CartProvider>
       </body>

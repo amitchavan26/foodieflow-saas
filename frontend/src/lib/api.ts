@@ -186,6 +186,27 @@ export async function login(email: string, password: string) {
   return data;
 }
 
+export async function registerUser(
+  fullName: string,
+  email: string,
+  password: string,
+) {
+  const response = await fetch(`${API_BASE_URL}/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ fullName, email, password }),
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await readError(response, "Registration failed. Email might already be in use."),
+    );
+  }
+
+  return response.json();
+}
+
 export async function fetchMenuItems(restaurantId: string) {
   const response = await fetch(
     `${API_BASE_URL}/restaurants/${restaurantId}/menu-items`,
