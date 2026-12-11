@@ -59,6 +59,7 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    environment("DB_URL", "jdbc:postgresql://localhost:5432/fooddelivery_test")
 }
 
 // Force the JVM to use UTC to prevent Postgres "Asia/Calcutta" timezone errors
@@ -69,3 +70,4 @@ tasks.withType<JavaExec> {
 tasks.withType<Test> {
     jvmArgs = listOf("-Duser.timezone=UTC")
 }
+

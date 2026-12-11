@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.fooddelivery.common.security.CurrentUserService;
+import com.fooddelivery.common.security.RequireTenantOwnership;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.api.dto.OrderResponse;
@@ -44,6 +45,7 @@ public class OrderController {
 
     @PostMapping("/restaurants/{restaurantId}/orders")
     @PreAuthorize("isAuthenticated()")
+    @RequireTenantOwnership
     @ResponseStatus(HttpStatus.CREATED)
     public CreateOrderResponse createOrder(
             @PathVariable UUID restaurantId,

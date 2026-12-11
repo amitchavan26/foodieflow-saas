@@ -24,6 +24,7 @@ public class MenuCatalogQueryService implements MenuCatalogQuery {
         return restaurantRepository.findById(restaurantId)
                 .map(restaurant -> new OrderableRestaurant(
                         restaurant.getId(),
+                        restaurant.getOwnerUserId(),
                         restaurant.getStatus(),
                         restaurant.isPaused()
                 ));
@@ -46,3 +47,4 @@ public class MenuCatalogQueryService implements MenuCatalogQuery {
                 .toList();
     }
 }
+

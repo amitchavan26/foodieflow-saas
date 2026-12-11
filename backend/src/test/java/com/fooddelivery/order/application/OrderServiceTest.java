@@ -58,7 +58,7 @@ class OrderServiceTest {
     @Test
     void createOrder_pricesFromCatalog_notClientTotal() {
         when(menuCatalogQuery.findOrderableRestaurant(restaurantId)).thenReturn(Optional.of(
-                new MenuCatalogQuery.OrderableRestaurant(restaurantId, RestaurantStatus.ACTIVE, false)
+                new MenuCatalogQuery.OrderableRestaurant(restaurantId, customerId, RestaurantStatus.ACTIVE, false)
         ));
         when(menuCatalogQuery.findItems(eq(restaurantId), any())).thenReturn(List.of(
                 new MenuCatalogQuery.CatalogItem(menuItemId, restaurantId, "Pizza", 49900, true, null)
@@ -99,7 +99,7 @@ class OrderServiceTest {
     @Test
     void createOrder_rejectsUnavailableRestaurant() {
         when(menuCatalogQuery.findOrderableRestaurant(restaurantId)).thenReturn(Optional.of(
-                new MenuCatalogQuery.OrderableRestaurant(restaurantId, RestaurantStatus.ACTIVE, true)
+                new MenuCatalogQuery.OrderableRestaurant(restaurantId, customerId, RestaurantStatus.ACTIVE, false)
         ));
         CreateOrderRequest request = new CreateOrderRequest(
                 "12 MG Road",

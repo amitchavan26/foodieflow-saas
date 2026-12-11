@@ -7,6 +7,8 @@ import com.fooddelivery.user.domain.User;
 import com.fooddelivery.user.domain.UserStatus;
 import com.fooddelivery.user.infrastructure.UserRepository;
 import com.fooddelivery.common.security.JwtService;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -31,7 +33,7 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
 
     @PostMapping("/register")
-    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request, HttpServletResponse response) {
         if (userRepository.existsByEmail(request.email())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email already registered");
         }
@@ -40,17 +42,18 @@ public class AuthController {
         user.setEmail(request.email());
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setFullName(request.fullName());
-        user.setRole(User.UserRole.valueOf(request.role()));
+        user.setRole(User.UserRole.CUSTOMER);
         user.setStatus(UserStatus.ACTIVE);
         
         userRepository.save(user);
 
         String token = generateToken(user);
+        setAuthCookie(response, token);
         return ResponseEntity.ok(new AuthResponse(token, user.getEmail(), user.getRole().name()));
     }
 
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
         // 1. Authenticate using Spring Security (checks email & BCrypt password)
         authenticationManager.authenticate(
             new UsernamePasswordAuthenticationToken(request.email(), request.password())
@@ -61,7 +64,14 @@ public class AuthController {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
 
         String token = generateToken(user);
+        setAuthCookie(response, token);
         return ResponseEntity.ok(new AuthResponse(token, user.getEmail(), user.getRole().name()));
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(HttpServletResponse response) {
+        clearAuthCookie(response);
+        return ResponseEntity.ok().build();
     }
 
     // Helper to generate token with correct authorities
@@ -72,5 +82,25 @@ public class AuthController {
             Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
         );
         return jwtService.generateToken(userDetails);
+    }
+
+    private void setAuthCookie(HttpServletResponse response, String token) {
+        Cookie cookie = new Cookie("JWT", token);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(false); // Set to true in production (HTTPS)
+        cookie.setPath("/");
+        cookie.setMaxAge(24 * 60 * 60); // 24 hours
+        cookie.setAttribute("SameSite", "Lax");
+        response.addCookie(cookie);
+    }
+
+    private void clearAuthCookie(HttpServletResponse response) {
+        Cookie cookie = new Cookie("JWT", "");
+        cookie.setHttpOnly(true);
+        cookie.setSecure(false);
+        cookie.setPath("/");
+        cookie.setMaxAge(0);
+        cookie.setAttribute("SameSite", "Lax");
+        response.addCookie(cookie);
     }
 }

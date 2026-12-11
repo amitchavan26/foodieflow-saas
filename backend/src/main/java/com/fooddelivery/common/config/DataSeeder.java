@@ -7,10 +7,10 @@ import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
-@Profile("dev")
+@Profile("!dev")
 public class DataSeeder implements CommandLineRunner {
     @Override
     public void run(String... args) {
-        log.info("Database seeding is now handled entirely by Flyway migrations (V2).");
+        log.info("Running in non-dev profile - no test data seeded");
     }
 }

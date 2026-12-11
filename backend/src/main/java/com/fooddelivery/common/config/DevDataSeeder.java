@@ -1,0 +1,79 @@
+package com.fooddelivery.common.config;
+
+import com.fooddelivery.user.domain.User;
+import com.fooddelivery.user.domain.UserStatus;
+import com.fooddelivery.user.infrastructure.UserRepository;
+import com.fooddelivery.restaurant.domain.Restaurant;
+import com.fooddelivery.restaurant.domain.RestaurantStatus;
+import com.fooddelivery.restaurant.infrastructure.RestaurantRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+
+@Slf4j
+@Component
+@Profile("dev")
+@RequiredArgsConstructor
+public class DevDataSeeder implements CommandLineRunner {
+
+    private final UserRepository userRepository;
+    private final RestaurantRepository restaurantRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    @Override
+    @Transactional
+    public void run(String... args) {
+        log.info("Seeding development test data...");
+
+        // 1. Create owner user
+        User owner = userRepository.findByEmail("owner@test.com").orElseGet(() -> {
+            User u = new User();
+            u.setEmail("owner@test.com");
+            u.setPasswordHash(passwordEncoder.encode("password123"));
+            u.setFullName("Test Owner");
+            u.setStatus(UserStatus.ACTIVE);
+            u.setRole(User.UserRole.RESTAURANT_OWNER);
+            return userRepository.save(u);
+        });
+        log.info("Owner user: {}", owner.getId());
+
+        // 2. Create customer user
+        userRepository.findByEmail("customer@test.com").orElseGet(() -> {
+            User u = new User();
+            u.setEmail("customer@test.com");
+            u.setPasswordHash(passwordEncoder.encode("password123"));
+            u.setFullName("Test Customer");
+            u.setStatus(UserStatus.ACTIVE);
+            u.setRole(User.UserRole.CUSTOMER);
+            return userRepository.save(u);
+        });
+        log.info("Customer user created");
+
+        // 3. Create test restaurant
+        Restaurant restaurant = restaurantRepository.findBySlug("pizza-paradise").orElseGet(() -> {
+            Restaurant r = new Restaurant();
+            r.setOwnerUserId(owner.getId());
+            r.setName("Pizza Paradise");
+            r.setSlug("pizza-paradise");
+            r.setDescription("The best pizza in town!");
+            r.setPhone("555-0199");
+            r.setAddressLine("123 Main St, Foodie City");
+            r.setLatitude(new BigDecimal("40.712800"));
+            r.setLongitude(new BigDecimal("-74.006000"));
+            r.setStatus(RestaurantStatus.ACTIVE);
+            r.setPrepTimeMinutes(30);
+            r.setDeliveryRadiusMeters(5000);
+            return restaurantRepository.save(r);
+        });
+        log.info("Restaurant: {}", restaurant.getId());
+
+        log.info("Development test data seeded successfully!");
+    }
+}

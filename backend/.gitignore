@@ -8,3 +8,5 @@ out/
 .settings/
 .env
 *.log
+application-dev.yaml
+

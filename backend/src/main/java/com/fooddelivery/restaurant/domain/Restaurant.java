@@ -117,3 +117,4 @@ public class Restaurant extends BaseAuditedEntity {
         return deletedAt;
     }
 }
+
