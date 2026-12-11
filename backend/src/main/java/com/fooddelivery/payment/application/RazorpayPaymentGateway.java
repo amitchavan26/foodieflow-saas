@@ -58,8 +58,7 @@ public class RazorpayPaymentGateway implements PaymentGateway {
             return false;
         }
         try {
-            Utils.verifyWebhookSignature(payload, signature, webhookSecret);
-            return true;
+            return Utils.verifyWebhookSignature(payload, signature, webhookSecret);
         } catch (Exception e) {
             log.warn("Invalid Razorpay webhook signature: {}", e.getMessage());
             return false;
