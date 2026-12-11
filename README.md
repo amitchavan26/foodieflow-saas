@@ -34,10 +34,7 @@
 
 ## 🔗 Live Demo
 
-- **Frontend:** https://foodieflow-frontend.onrender.com
-- **Backend API:** https://foodieflow-saas.onrender.com/api/v1
-
-> The free-tier services spin down when idle. The first request may take 30–60 seconds to warm up.
+The hosted demo is currently offline; the project runs locally (see "Running locally").
 
 ## ✨ Features
 
