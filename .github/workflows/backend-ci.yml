@@ -9,6 +9,21 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:15-3.3
+        env:
+          POSTGRES_DB: fooddelivery_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d fooddelivery_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -18,17 +33,23 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
         working-directory: backend
 
-      - name: Build Backend (Skip Tests for CI)
-        run: ./gradlew clean build -x test
+      - name: Resolve dependencies (with retry)
         working-directory: backend
-        env:
-          DB_URL: jdbc:postgresql://localhost:5432/test
-          DB_USERNAME: test
-          DB_PASSWORD: test
-          JWT_SECRET: test-secret-key-for-ci-pipeline-must-be-at-least-256-bits-long
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew testClasses --no-daemon && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
+
+      - name: Run Backend Tests
+        run: ./gradlew clean test --no-daemon
+        working-directory: backend
