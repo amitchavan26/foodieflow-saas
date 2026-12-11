@@ -4,12 +4,16 @@ import com.fooddelivery.order.domain.OrderStatus;
 import com.fooddelivery.order.infrastructure.OrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 @Service
+@ConditionalOnProperty(name = "app.workflow-simulator.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class OrderWorkflowSimulator {
 
@@ -18,8 +22,14 @@ public class OrderWorkflowSimulator {
     // REMOVED @Lazy: No longer needed since the cycle is broken!
     private final OrderTrackingService orderTrackingService;
 
+    private final Set<UUID> activeSimulations = ConcurrentHashMap.newKeySet();
+
     @Async
     public void simulate(UUID orderId) {
+        if (!activeSimulations.add(orderId)) {
+            log.info("Workflow simulation already running for order {}, skipping duplicate run", orderId);
+            return;
+        }
         log.info("🚀 Starting ASYNC restaurant workflow simulation for order: {}", orderId);
         try {
             Thread.sleep(3000);
@@ -40,6 +50,8 @@ public class OrderWorkflowSimulator {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
             log.error("Unexpected error in workflow simulation for order {}", orderId, e);
+        } finally {
+            activeSimulations.remove(orderId);
         }
     }
 

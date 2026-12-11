@@ -1,6 +1,7 @@
 package com.fooddelivery.order.api;
 
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -40,7 +41,7 @@ public class OrderController {
 
     private final OrderService orderService;
     private final OrderTrackingService trackingService;
-    private final OrderWorkflowSimulator workflowSimulator;
+    private final ObjectProvider<OrderWorkflowSimulator> workflowSimulator;
     private final CurrentUserService currentUserService;
 
     @PostMapping("/restaurants/{restaurantId}/orders")
@@ -78,7 +79,7 @@ public class OrderController {
         SseEmitter emitter = trackingService.subscribe(orderId, currentUserService.getCurrentUserId());
         
         // 2. Trigger the background async simulation (returns instantly, does NOT block the HTTP thread)
-        workflowSimulator.simulate(orderId);
+        workflowSimulator.ifAvailable(sim -> sim.simulate(orderId));
         
         return emitter;
     }
