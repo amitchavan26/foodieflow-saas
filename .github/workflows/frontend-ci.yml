@@ -24,8 +24,16 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      - name: Lint and Build Next.js
+      - name: Lint Next.js
+        run: npm run lint
+        working-directory: frontend
+
+      - name: Typecheck Next.js
+        run: npx tsc --noEmit
+        working-directory: frontend
+
+      - name: Build Next.js
         run: npm run build
         working-directory: frontend
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:8080/api/v1
+          NEXT_PUBLIC_API_URL: http://localhost:8081/api/v1
