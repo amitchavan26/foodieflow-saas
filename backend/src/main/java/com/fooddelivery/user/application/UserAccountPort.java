@@ -13,6 +13,8 @@ public interface UserAccountPort {
 
     void promoteToRestaurantOwner(UUID userId);
 
+    void promoteToDriver(UUID userId);
+
     record UserSummary(UUID id, String email, String fullName, String role, String status) {
     }
 }

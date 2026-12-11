@@ -21,7 +21,9 @@ public enum OrderStatus {
             case PAID -> next == ACCEPTED || next == CANCELLED;
             case ACCEPTED -> next == PREPARING;
             case PREPARING -> next == READY;
-            case PENDING_ACCEPTANCE, READY, OUT_FOR_DELIVERY, DELIVERED, CANCELLED -> false;
+            case READY -> next == OUT_FOR_DELIVERY;
+            case OUT_FOR_DELIVERY -> next == DELIVERED;
+            case PENDING_ACCEPTANCE, DELIVERED, CANCELLED -> false;
         };
     }
 }

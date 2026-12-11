@@ -78,4 +78,22 @@ public class UserAccountService implements UserAccountPort {
         user.setRole(User.UserRole.RESTAURANT_OWNER);
         userRepository.save(user);
     }
+
+    @Override
+    @Transactional
+    public void promoteToDriver(UUID userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Driver user not found"));
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot promote non-active user");
+        }
+        if (user.getRole() == User.UserRole.DRIVER) {
+            return;
+        }
+        if (user.getRole() != User.UserRole.CUSTOMER) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "User role cannot be promoted to driver");
+        }
+        user.setRole(User.UserRole.DRIVER);
+        userRepository.save(user);
+    }
 }

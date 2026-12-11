@@ -27,6 +27,11 @@ app:
   refunds:
     max-attempts: ${REFUND_MAX_ATTEMPTS:5}
     retry-delay-ms: ${REFUND_RETRY_DELAY_MS:60000}
+  dispatch:
+    location-max-age-seconds: ${DISPATCH_LOCATION_MAX_AGE_SECONDS:300}
+    max-distance-meters: ${DISPATCH_MAX_DISTANCE_METERS:15000}
+    retry-delay-ms: ${DISPATCH_RETRY_DELAY_MS:15000}
+    retry-batch-size: ${DISPATCH_RETRY_BATCH_SIZE:20}
   scheduling:
     enabled: ${APP_SCHEDULING_ENABLED:true}
   menu:

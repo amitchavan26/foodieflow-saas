@@ -20,7 +20,9 @@ class OrderStateMachineTest {
             new Transition(OrderStatus.PAID, OrderStatus.ACCEPTED),
             new Transition(OrderStatus.PAID, OrderStatus.CANCELLED),
             new Transition(OrderStatus.ACCEPTED, OrderStatus.PREPARING),
-            new Transition(OrderStatus.PREPARING, OrderStatus.READY)
+            new Transition(OrderStatus.PREPARING, OrderStatus.READY),
+            new Transition(OrderStatus.READY, OrderStatus.OUT_FOR_DELIVERY),
+            new Transition(OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
     );
 
     @Test

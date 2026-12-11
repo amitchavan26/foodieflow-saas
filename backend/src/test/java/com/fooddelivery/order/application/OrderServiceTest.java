@@ -24,6 +24,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.fooddelivery.common.event.RefundRequestedEvent;
+import com.fooddelivery.delivery.application.DeliverySummaryPort;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.domain.Order;
@@ -49,6 +50,7 @@ class OrderServiceTest {
     @Mock private RestaurantOwnershipQuery restaurantOwnershipQuery;
     @Mock private UserAccountPort userAccountPort;
     @Mock private RefundPort refundPort;
+    @Mock private DeliverySummaryPort deliverySummaryPort;
 
     @InjectMocks
     private OrderService orderService;

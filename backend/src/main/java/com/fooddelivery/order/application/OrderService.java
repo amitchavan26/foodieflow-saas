@@ -23,6 +23,7 @@ import com.fooddelivery.common.event.OrderPreparingEvent;
 import com.fooddelivery.common.event.OrderReadyEvent;
 import com.fooddelivery.common.event.OrderRejectedEvent;
 import com.fooddelivery.common.event.RefundRequestedEvent;
+import com.fooddelivery.delivery.application.DeliverySummaryPort;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.api.dto.OrderResponse;
@@ -54,6 +55,7 @@ public class OrderService implements OrderPaymentService {
     private final RestaurantOwnershipQuery restaurantOwnershipQuery;
     private final UserAccountPort userAccountPort;
     private final RefundPort refundPort;
+    private final DeliverySummaryPort deliverySummaryPort;
 
     private static final String SUPPORTED_CURRENCY = "INR";
 
@@ -151,10 +153,24 @@ public class OrderService implements OrderPaymentService {
                 .map(Order::getCustomerUserId)
                 .collect(Collectors.toSet());
         Map<UUID, String> firstNames = userAccountPort.findFirstNamesByIds(customerIds);
-        return page.map(order -> OwnerOrderResponse.fromEntity(
-                order,
-                firstNames.getOrDefault(order.getCustomerUserId(), "Customer")
-        ));
+        Set<UUID> deliveryOrderIds = page.getContent().stream()
+                .filter(o -> o.getDeliveryPartnerId() != null)
+                .map(Order::getId)
+                .collect(Collectors.toSet());
+        Map<UUID, DeliverySummaryPort.DeliverySummary> deliveries = deliveryOrderIds.isEmpty()
+                ? Map.of()
+                : deliverySummaryPort.findByOrderIds(deliveryOrderIds);
+        return page.map(order -> {
+            DeliverySummaryPort.DeliverySummary summary = deliveries.get(order.getId());
+            boolean assigned = summary != null || order.getDeliveryPartnerId() != null;
+            return OwnerOrderResponse.fromEntity(
+                    order,
+                    firstNames.getOrDefault(order.getCustomerUserId(), "Customer"),
+                    assigned,
+                    summary != null ? summary.driverFirstName() : null,
+                    summary != null ? summary.deliveryStatus() : null
+            );
+        });
     }
 
     @Transactional

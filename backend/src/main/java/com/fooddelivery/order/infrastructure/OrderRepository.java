@@ -1,6 +1,7 @@
 package com.fooddelivery.order.infrastructure;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -29,6 +30,59 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     Optional<Order> findByIdAndRestaurantId(UUID id, UUID restaurantId);
 
     Optional<Order> findByPspOrderId(String pspOrderId);
+
+    @Query("""
+            SELECT o FROM Order o
+            WHERE o.status = com.fooddelivery.order.domain.OrderStatus.READY
+              AND o.deliveryPartnerId IS NULL
+            ORDER BY o.readyAt ASC NULLS LAST, o.createdAt ASC
+            """)
+    List<Order> findUnassignedReadyOrders(Pageable pageable);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Order o
+            SET o.deliveryPartnerId = :driverUserId,
+                o.updatedAt = :now
+            WHERE o.id = :id
+              AND o.status = com.fooddelivery.order.domain.OrderStatus.READY
+              AND o.deliveryPartnerId IS NULL
+            """)
+    int assignDriverIfReady(
+            @Param("id") UUID id,
+            @Param("driverUserId") UUID driverUserId,
+            @Param("now") Instant now
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Order o
+            SET o.status = com.fooddelivery.order.domain.OrderStatus.OUT_FOR_DELIVERY,
+                o.updatedAt = :now
+            WHERE o.id = :id
+              AND o.deliveryPartnerId = :driverUserId
+              AND o.status = com.fooddelivery.order.domain.OrderStatus.READY
+            """)
+    int markOutForDeliveryIfReady(
+            @Param("id") UUID id,
+            @Param("driverUserId") UUID driverUserId,
+            @Param("now") Instant now
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Order o
+            SET o.status = com.fooddelivery.order.domain.OrderStatus.DELIVERED,
+                o.updatedAt = :now
+            WHERE o.id = :id
+              AND o.deliveryPartnerId = :driverUserId
+              AND o.status = com.fooddelivery.order.domain.OrderStatus.OUT_FOR_DELIVERY
+            """)
+    int markDeliveredIfOutForDelivery(
+            @Param("id") UUID id,
+            @Param("driverUserId") UUID driverUserId,
+            @Param("now") Instant now
+    );
 
     @EntityGraph(attributePaths = "items")
     @Query("""

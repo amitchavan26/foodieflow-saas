@@ -4,8 +4,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import com.fooddelivery.common.event.DriverAssignedEvent;
 import com.fooddelivery.common.event.OrderAcceptedEvent;
 import com.fooddelivery.common.event.OrderCancelledEvent;
+import com.fooddelivery.common.event.OrderDeliveredEvent;
+import com.fooddelivery.common.event.OrderPickedUpEvent;
 import com.fooddelivery.common.event.OrderPreparingEvent;
 import com.fooddelivery.common.event.OrderReadyEvent;
 import com.fooddelivery.common.event.OrderRejectedEvent;
@@ -53,6 +56,36 @@ public class OrderSseEventListener {
                 event.orderId(),
                 OrderStatus.READY,
                 "Your order is ready. Assigning a delivery partner."
+        );
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onDriverAssigned(DriverAssignedEvent event) {
+        String driverLabel = (event.driverFirstName() != null && !event.driverFirstName().isBlank())
+                ? event.driverFirstName()
+                : "Your driver";
+        trackingService.emitStatus(
+                event.orderId(),
+                OrderStatus.READY,
+                driverLabel + " has been assigned and is heading to the restaurant."
+        );
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onOrderPickedUp(OrderPickedUpEvent event) {
+        trackingService.emitStatus(
+                event.orderId(),
+                OrderStatus.OUT_FOR_DELIVERY,
+                "Your order has been picked up and is on the way."
+        );
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onOrderDelivered(OrderDeliveredEvent event) {
+        trackingService.emitStatus(
+                event.orderId(),
+                OrderStatus.DELIVERED,
+                "Delivered. Enjoy your meal."
         );
     }
 
