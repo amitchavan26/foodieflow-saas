@@ -3,11 +3,11 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
-import { createOrder, fetchMenuItems } from "@/lib/api";
+import { createOrder, fetchMenuItems, type CreateOrderResponse } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import RazorpayCheckout from "@/components/RazorpayCheckout";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, ShoppingCart, CheckCircle, Loader2 } from "lucide-react";
+import { AlertCircle, ShoppingCart, Loader2 } from "lucide-react";
 
 type MenuItem = {
   id: string;
@@ -26,14 +26,13 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
   const [menuError, setMenuError] = useState<string | null>(null);
   
   // Razorpay state
-  const [paymentDetails, setPaymentDetails] = useState<any>(null);
+  const [paymentDetails, setPaymentDetails] = useState<CreateOrderResponse | null>(null);
 
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [addressError, setAddressError] = useState("");
-  
+
   const [isOrderLoading, setIsOrderLoading] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
-  const [isSuccess, setIsSuccess] = useState(false);
 
   useEffect(() => {
     const loadMenu = async () => {
@@ -89,17 +88,6 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
       setIsOrderLoading(false);
     }
   };
-
-  if (isSuccess) {
-    return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-6 text-center">
-        <CheckCircle className="mb-4 h-16 w-16 text-green-500" />
-        <h2 className="mb-2 text-2xl font-bold text-gray-900">Order Placed Successfully!</h2>
-        <p className="mb-6 text-gray-600">Payment is confirmed when Razorpay notifies us. Tracking will update from Pending payment to Paid.</p>
-        <Button onClick={() => router.push("/")} variant="primary">Back to Home</Button>
-      </main>
-    );
-  }
 
   if (isLoadingMenu) {
     return (

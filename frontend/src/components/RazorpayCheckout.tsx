@@ -4,6 +4,29 @@ import { Button } from "@/components/ui/button";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { useState, useEffect } from "react";
 
+type RazorpaySuccessResponse = {
+  razorpay_payment_id: string;
+  razorpay_order_id: string;
+  razorpay_signature: string;
+};
+
+type RazorpayOptions = {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  handler: (response: RazorpaySuccessResponse) => void;
+  prefill: { name: string; email: string };
+  theme: { color: string };
+  modal: { ondismiss: () => void };
+};
+
+type WindowWithRazorpay = Window & {
+  Razorpay?: new (options: RazorpayOptions) => { open: () => void };
+};
+
 type PaymentDetails = {
   razorpayOrderId: string;
   amount: number;
@@ -43,19 +66,18 @@ export default function RazorpayCheckout({
     setIsProcessing(true);
     setError(null);
 
-    const options = {
+    const options: RazorpayOptions = {
       key: paymentDetails.keyId,
       amount: paymentDetails.amount,
       currency: paymentDetails.currency,
       name: paymentDetails.name,
       description: paymentDetails.description,
       order_id: paymentDetails.razorpayOrderId,
-      handler: function (response: any) {
+      handler: function (response: RazorpaySuccessResponse) {
         // Payment successful!
         console.log("Payment successful:", response);
         setIsProcessing(false);
         onSuccess();
-        
       },
       prefill: {
         name: "Test Customer",
@@ -73,7 +95,13 @@ export default function RazorpayCheckout({
     };
 
     // Initialize Razorpay using the window object
-    const razorpayInstance = new (window as any).Razorpay(options);
+    const RazorpayCtor = (window as WindowWithRazorpay).Razorpay;
+    if (!RazorpayCtor) {
+      setIsProcessing(false);
+      setError("Razorpay SDK not available.");
+      return;
+    }
+    const razorpayInstance = new RazorpayCtor(options);
     razorpayInstance.open();
   };
 

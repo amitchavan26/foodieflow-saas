@@ -35,14 +35,11 @@ export default function TrackOrderPage() {
   const [currentStatus, setCurrentStatus] = useState("PENDING_PAYMENT");
   const [statusMessage, setStatusMessage] = useState("Loading order...");
   const [error, setError] = useState("");
-  const [reconnectAttempts, setReconnectAttempts] = useState(0);
   const [isReconnecting, setIsReconnecting] = useState(false);
+  const [reconnectTick, setReconnectTick] = useState(0);
 
-  // Use refs to track connection state
-  const cancelledRef = useRef(false);
-  const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(
-    null,
-  );
+  const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const reconnectAttemptsRef = useRef(0);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
@@ -52,28 +49,55 @@ export default function TrackOrderPage() {
       return;
     }
 
+    let cancelled = false;
+
+    const scheduleReconnect = () => {
+      if (cancelled) return;
+      const nextAttempt = reconnectAttemptsRef.current + 1;
+      reconnectAttemptsRef.current = nextAttempt;
+
+      if (nextAttempt <= MAX_RECONNECT_ATTEMPTS) {
+        setIsReconnecting(true);
+        setStatusMessage(`Reconnecting... (${nextAttempt}/${MAX_RECONNECT_ATTEMPTS})`);
+        const delay = BASE_RECONNECT_DELAY_MS * Math.pow(2, nextAttempt - 1);
+        reconnectTimeoutRef.current = setTimeout(() => {
+          if (!cancelled) {
+            if (readerRef.current) {
+              readerRef.current.cancel().catch(() => {});
+            }
+            setReconnectTick((t) => t + 1);
+          }
+        }, delay);
+      } else {
+        setIsReconnecting(false);
+        setStatusMessage("Live updates paused. Refresh to reconnect.");
+        setError("Connection lost. Please refresh to reconnect.");
+      }
+    };
+
     const connect = async () => {
-      if (cancelledRef.current) return;
+      if (cancelled) return;
       try {
         const order = await fetchOrder(orderId);
-        if (cancelledRef.current) return;
+        if (cancelled) return;
         setCurrentStatus(order.status);
         setStatusMessage("Waiting for live updates...");
         setError("");
-        setReconnectAttempts(0);
+        reconnectAttemptsRef.current = 0;
         setIsReconnecting(false);
       } catch (err) {
-        if (!cancelledRef.current) {
+        if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to load order");
         }
         return;
       }
 
-      // Use Next.js API proxy for SSE tracking
       const trackUrl = `/api/orders/${orderId}/track`;
       try {
         const response = await fetch(trackUrl, {
-          credentials: "include",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         });
 
         if (!response.ok || !response.body) {
@@ -84,7 +108,7 @@ export default function TrackOrderPage() {
         const decoder = new TextDecoder();
         let buffer = "";
 
-        while (!cancelledRef.current) {
+        while (!cancelled) {
           const { done, value } = await readerRef.current.read();
           if (done) break;
 
@@ -94,8 +118,6 @@ export default function TrackOrderPage() {
 
           for (const line of lines) {
             if (line.startsWith("event:")) {
-              // Handle heartbeat events
-              if (line === "event: heartbeat") continue;
               continue;
             }
             if (line.startsWith("data:")) {
@@ -103,62 +125,31 @@ export default function TrackOrderPage() {
                 const data = JSON.parse(line.slice(5).trim());
                 if (data.status) setCurrentStatus(data.status);
                 if (data.message) setStatusMessage(data.message);
-                // Reset reconnect attempts on successful message
-                setReconnectAttempts(0);
+                reconnectAttemptsRef.current = 0;
               } catch {
                 // Ignore parse errors
               }
             }
           }
         }
-      } catch (err) {
-        if (!cancelledRef.current) {
-          handleConnectionError();
+      } catch {
+        if (!cancelled) {
+          scheduleReconnect();
         }
       }
     };
     connect();
 
     return () => {
-      cancelledRef.current = true;
+      cancelled = true;
       if (readerRef.current) {
-        readerRef.current.cancel();
+        readerRef.current.cancel().catch(() => {});
       }
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }
     };
-  }, [orderId, router]);
-
-  const handleConnectionError = () => {
-    if (cancelledRef.current) return;
-
-    const newAttempts = reconnectAttempts + 1;
-    setReconnectAttempts(newAttempts);
-
-    if (newAttempts <= MAX_RECONNECT_ATTEMPTS) {
-      setIsReconnecting(true);
-      setStatusMessage(
-        `Reconnecting... (${newAttempts}/${MAX_RECONNECT_ATTEMPTS})`,
-      );
-
-      // Exponential backoff
-      const delay = BASE_RECONNECT_DELAY_MS * Math.pow(2, newAttempts - 1);
-      reconnectTimeoutRef.current = setTimeout(() => {
-        if (!cancelledRef.current) {
-          // Reset reader and try again
-          if (readerRef.current) {
-            readerRef.current.cancel();
-          }
-          // Force re-render to trigger effect
-          setCurrentStatus(currentStatus);
-        }
-      }, delay);
-    } else {
-      setStatusMessage("Live updates paused. Refresh to reconnect.");
-      setError("Connection lost. Please refresh to reconnect.");
-    }
-  };
+  }, [orderId, router, reconnectTick]);
 
   const getStatusIndex = (status: string) => {
     if (status === "PENDING_ACCEPTANCE" || status === "ACCEPTED") {

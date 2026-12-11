@@ -12,11 +12,13 @@ type Restaurant = {
   addressLine: string;
 };
 
+const DEFAULT_LOCATION = { lat: 40.7128, lng: -74.0060 };
+
 export default function Home() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [userLocation] = useState<{ lat: number; lng: number }>(DEFAULT_LOCATION);
 
   const loadRestaurants = async (lat?: number, lng?: number) => {
     setIsLoading(true);
@@ -31,34 +33,27 @@ export default function Home() {
     }
   };
 
-   // Request location on initial load
-   useEffect(() => {
-    // TEMPORARY: Force New York coordinates to match our seeded test data!
-    // This proves the geospatial query works. In a real app, we'd use real GPS.
-    const testLat = 40.7128;
-    const testLng = -74.0060;
-    
-    setUserLocation({ lat: testLat, lng: testLng });
-    loadRestaurants(testLat, testLng);
-
-    /* 
-    // REAL GPS CODE (Commented out for now):
-    if ("geolocation" in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const { latitude, longitude } = position.coords;
-          setUserLocation({ lat: latitude, lng: longitude });
-          loadRestaurants(latitude, longitude);
-        },
-        (error) => {
-          console.warn("Geolocation denied or failed, loading all restaurants:", error);
-          loadRestaurants(); // Fallback to all restaurants
+  useEffect(() => {
+    let cancelled = false;
+    fetchRestaurants(DEFAULT_LOCATION.lat, DEFAULT_LOCATION.lng, 10000)
+      .then((data) => {
+        if (!cancelled) {
+          setRestaurants(data);
         }
-      );
-    } else {
-      loadRestaurants(); // Fallback if geolocation isn't supported
-    }
-    */
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "An unexpected error occurred");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 1. Loading State

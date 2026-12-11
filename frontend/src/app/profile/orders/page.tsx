@@ -16,6 +16,7 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  type LucideIcon,
 } from "lucide-react";
 import {
   fetchMyOrders,
@@ -26,7 +27,7 @@ import { getToken, removeToken } from "@/lib/auth";
 
 const STATUS_CONFIG: Record<
   string,
-  { label: string; color: string; icon: any; bgColor: string }
+  { label: string; color: string; icon: LucideIcon; bgColor: string }
 > = {
   PENDING_PAYMENT: {
     label: "Pending Payment",

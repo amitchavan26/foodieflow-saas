@@ -1,40 +1,37 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { LogOut, ShoppingBag, Package } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 import { getToken, removeToken } from "@/lib/auth";
 
+const emptySubscribe = () => () => {};
+
+function subscribeAuth(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener("auth-change", callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener("auth-change", callback);
+  };
+}
+
+function getAuthSnapshot() {
+  return Boolean(getToken());
+}
+
 export default function Navbar() {
   const router = useRouter();
   const pathname = usePathname();
   const { items, clearCart, totalInCents } = useCart();
 
-  const [isHydrated, setIsHydrated] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-
-  useEffect(() => {
-    const syncAuth = () => {
-      setIsLoggedIn(Boolean(getToken()));
-    };
-
-    syncAuth();
-    setIsHydrated(true);
-
-    window.addEventListener("storage", syncAuth);
-    window.addEventListener("auth-change", syncAuth);
-
-    return () => {
-      window.removeEventListener("storage", syncAuth);
-      window.removeEventListener("auth-change", syncAuth);
-    };
-  }, []);
+  const isHydrated = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const isLoggedIn = useSyncExternalStore(subscribeAuth, getAuthSnapshot, () => false);
 
   const handleLogout = () => {
     removeToken();
-    localStorage.removeItem("foodieflow-cart");
     clearCart();
     window.dispatchEvent(new Event("auth-change"));
     router.push("/login");
