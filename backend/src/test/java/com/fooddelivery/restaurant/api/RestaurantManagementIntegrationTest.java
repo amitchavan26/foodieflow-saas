@@ -251,7 +251,7 @@ class RestaurantManagementIntegrationTest {
                 .andReturn();
         UUID catAId = UUID.fromString(objectMapper.readTree(catARes.getResponse().getContentAsString()).get("id").asText());
 
-        // Validation: price <= 0 or > max-item-price-cents (100000) -> 400
+        // Validation: price <= 0, negative, or > max-item-price-cents (100000) -> 400
         mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/menu-items")
                         .header("Authorization", "Bearer " + customerAToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -260,7 +260,29 @@ class RestaurantManagementIntegrationTest {
         mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/menu-items")
                         .header("Authorization", "Bearer " + customerAToken)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Neg\",\"priceInCents\":-100}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/menu-items")
+                        .header("Authorization", "Bearer " + customerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Gold\",\"priceInCents\":200000}"))
+                .andExpect(status().isBadRequest());
+
+        // Validation on restaurant update: invalid lat/lng and name > 200 chars -> 400
+        mockMvc.perform(patch("/api/v1/owner/restaurants/" + restAId)
+                        .header("Authorization", "Bearer " + customerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"latitude\":91.0,\"longitude\":77.5}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(patch("/api/v1/owner/restaurants/" + restAId)
+                        .header("Authorization", "Bearer " + customerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"latitude\":12.9,\"longitude\":-181.0}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(patch("/api/v1/owner/restaurants/" + restAId)
+                        .header("Authorization", "Bearer " + customerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"" + "x".repeat(201) + "\"}"))
                 .andExpect(status().isBadRequest());
 
         // Owner B creates a category in B; Owner A must NOT be able to assign B's category to A's item -> 404
@@ -375,6 +397,114 @@ class RestaurantManagementIntegrationTest {
         mockMvc.perform(delete("/api/v1/owner/restaurants/" + restAId + "/categories/" + catAId)
                         .header("Authorization", "Bearer " + customerAToken))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void allOwnerEndpoints_enforce401Unauthenticated_and403ForCustomer() throws Exception {
+        UUID anyId = UUID.randomUUID();
+        var calls = new org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder[] {
+                get("/api/v1/owner/restaurants/me"),
+                patch("/api/v1/owner/restaurants/" + restBId).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"X\"}"),
+                post("/api/v1/owner/restaurants/" + restBId + "/pause"),
+                post("/api/v1/owner/restaurants/" + restBId + "/resume"),
+                get("/api/v1/owner/restaurants/" + restBId + "/categories"),
+                post("/api/v1/owner/restaurants/" + restBId + "/categories").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Cat\",\"sortOrder\":1}"),
+                patch("/api/v1/owner/restaurants/" + restBId + "/categories/" + anyId).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Cat\"}"),
+                delete("/api/v1/owner/restaurants/" + restBId + "/categories/" + anyId),
+                get("/api/v1/owner/restaurants/" + restBId + "/menu-items"),
+                post("/api/v1/owner/restaurants/" + restBId + "/menu-items").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Item\",\"priceInCents\":100}"),
+                patch("/api/v1/owner/restaurants/" + restBId + "/menu-items/" + anyId).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Item\"}"),
+                delete("/api/v1/owner/restaurants/" + restBId + "/menu-items/" + anyId)
+        };
+        for (var req : calls) {
+            mockMvc.perform(req).andExpect(status().isUnauthorized());
+        }
+
+        // Fresh customer token for 403 checks
+        var customerCalls = new org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder[] {
+                get("/api/v1/owner/restaurants/me"),
+                patch("/api/v1/owner/restaurants/" + restBId).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"X\"}"),
+                post("/api/v1/owner/restaurants/" + restBId + "/pause"),
+                post("/api/v1/owner/restaurants/" + restBId + "/resume"),
+                get("/api/v1/owner/restaurants/" + restBId + "/categories"),
+                post("/api/v1/owner/restaurants/" + restBId + "/categories").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Cat\",\"sortOrder\":1}"),
+                patch("/api/v1/owner/restaurants/" + restBId + "/categories/" + anyId).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Cat\"}"),
+                delete("/api/v1/owner/restaurants/" + restBId + "/categories/" + anyId),
+                get("/api/v1/owner/restaurants/" + restBId + "/menu-items"),
+                post("/api/v1/owner/restaurants/" + restBId + "/menu-items").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Item\",\"priceInCents\":100}"),
+                patch("/api/v1/owner/restaurants/" + restBId + "/menu-items/" + anyId).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Item\"}"),
+                delete("/api/v1/owner/restaurants/" + restBId + "/menu-items/" + anyId)
+        };
+        for (var req : customerCalls) {
+            mockMvc.perform(req.header("Authorization", "Bearer " + customerBToken))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void onboardingAndUpdate_ignoreProtectedFields_andCrossTenantResumeAndPostReturn404() throws Exception {
+        UUID spoofedId = UUID.randomUUID();
+        String spoofPayload = """
+                {
+                  "id": "%s",
+                  "ownerUserId": "%s",
+                  "status": "ACTIVE",
+                  "name": "Spoof Check Kitchen",
+                  "cuisine": "Thai",
+                  "phone": "9998887776",
+                  "addressLine": "10 Main Rd",
+                  "latitude": 12.9716,
+                  "longitude": 77.5946,
+                  "prepTimeMinutes": 20,
+                  "deliveryRadiusMeters": 4000
+                }
+                """.formatted(spoofedId, ownerB.getId());
+
+        MvcResult res = mockMvc.perform(post("/api/v1/restaurants/onboard")
+                        .header("Authorization", "Bearer " + customerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(spoofPayload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
+                .andExpect(jsonPath("$.ownerUserId").value(customerA.getId().toString()))
+                .andReturn();
+        UUID restAId = UUID.fromString(objectMapper.readTree(res.getResponse().getContentAsString()).get("id").asText());
+        assertThat(restAId).isNotEqualTo(spoofedId);
+
+        onboardingService.approveRestaurant(restAId);
+
+        // PATCH cannot override status, ownerUserId, or id either
+        mockMvc.perform(patch("/api/v1/owner/restaurants/" + restAId)
+                        .header("Authorization", "Bearer " + customerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "id": "%s",
+                                  "ownerUserId": "%s",
+                                  "status": "SUSPENDED",
+                                  "name": "Updated Safe Name"
+                                }
+                                """.formatted(spoofedId, ownerB.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(restAId.toString()))
+                .andExpect(jsonPath("$.ownerUserId").value(customerA.getId().toString()))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.name").value("Updated Safe Name"));
+
+        // Owner B cross-tenant resume, POST category, POST menu-item on A -> 404
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/resume")
+                        .header("Authorization", "Bearer " + ownerBToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/categories")
+                        .header("Authorization", "Bearer " + ownerBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Cross Cat\",\"sortOrder\":1}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/menu-items")
+                        .header("Authorization", "Bearer " + ownerBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Cross Item\",\"priceInCents\":5000}"))
+                .andExpect(status().isNotFound());
     }
 
     private User createUser(String email, String fullName, String phone, User.UserRole role) {
