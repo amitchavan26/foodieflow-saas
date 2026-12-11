@@ -1,3 +1,5 @@
+> Target design. See README 'Current status' for what is implemented.
+
 # System Design — Food Delivery SaaS (Layer 1)
 
 **Status:** Draft for Layer 1 (System Design)  

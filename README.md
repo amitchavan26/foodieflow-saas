@@ -9,6 +9,29 @@
 [![PostGIS](https://img.shields.io/badge/PostGIS-3.3-green)]()
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED)]()
 
+## Current status
+
+### Implemented
+- **Authentication & role-safe registration** — `/api/v1/auth/{register,login,logout}` with JWT (`HttpOnly`, `SameSite=Lax` cookie + response body) and registration locked to `CUSTOMER`.
+- **Geospatial restaurant discovery & menu listing** — PostGIS `ST_DWithin` nearby search (`GET /api/v1/restaurants?lat=&lng=&radiusMeters=`) and available menu items (`GET /api/v1/restaurants/{id}/menu-items`).
+- **Server-priced order creation & Razorpay checkout orders** — `POST /api/v1/restaurants/{id}/orders` computes totals from catalog prices and initializes a Razorpay order via env-configured API keys.
+- **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, and transitions `PENDING_PAYMENT` → `PAID`.
+- **Order-read tenancy & SSE tracking** — `GET /api/v1/orders/my-orders`, `GET /api/v1/orders/{id}`, and `GET /api/v1/orders/{id}/track` enforce customer ownership (`404` for other users) and stream SSE status updates + heartbeats (with an opt-in, deduplicated dev workflow simulator).
+- **Database schema migrations** — Flyway migrations `V1`–`V7` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
+
+### Planned
+- Restaurant onboarding, restaurant/menu management endpoints, and tenant UI
+- Order acceptance/rejection (`confirm`), kitchen prep transitions, and `READY` marking
+- Driver assignment/dispatch, driver location pings, and delivery confirmation
+- Admin endpoints and platform operations console
+- Notification module (email / SMS / push) and transactional outbox
+
+### Known limitations
+- The Razorpay webhook does not compare the paid amount against the order total or handle already-cancelled orders.
+- The order workflow simulator is a dev-only demo flag (`app.workflow-simulator.enabled`) that fakes the order lifecycle without payment.
+- The default Spring profile is `dev`, which seeds known test accounts (`DevDataSeeder`) and must not be deployed as-is.
+- CSRF protection is disabled and the auth cookie is not marked `Secure`, which must be addressed before any deployment.
+
 ## 🔗 Live Demo
 
 - **Frontend:** https://foodieflow-frontend.onrender.com
@@ -19,7 +42,7 @@
 ## ✨ Features
 
 - **Geospatial discovery** — find restaurants within a radius using PostGIS spatial queries.
-- **JWT authentication** — registration, login, and role-based authorization (Customer / Restaurant / Admin).
+- **JWT authentication** — registration creates customers only, and login issues a JWT (restaurant owner and admin roles exist in the schema but have no onboarding endpoints yet).
 - **Menu & cart flow** — browse available items, build a cart, and submit a delivery order.
 - **Payment checkout** — server-created Razorpay orders + official Razorpay Checkout (test mode).
 - **Reliable persistence** — PostgreSQL with Flyway migrations and seeded demo data.
