@@ -125,11 +125,16 @@ class RestaurantManagementIntegrationTest {
                         .content(onboardJson("Duplicate Owner Rest", 12.9716, 77.5946)))
                 .andExpect(status().isForbidden());
 
-        // Validation error -> 400
+        // Validation error on onboard: empty name and bad coordinates -> 400
         mockMvc.perform(post("/api/v1/restaurants/onboard")
                         .header("Authorization", "Bearer " + customerAToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/restaurants/onboard")
+                        .header("Authorization", "Bearer " + customerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(onboardJson("Bad Coords", 95.0, 200.0)))
                 .andExpect(status().isBadRequest());
 
         // Customer A applies -> 201 PENDING_APPROVAL, role stays CUSTOMER

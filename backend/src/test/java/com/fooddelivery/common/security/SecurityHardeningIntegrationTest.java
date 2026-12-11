@@ -208,6 +208,21 @@ class SecurityHardeningIntegrationTest {
     }
 
     @Test
+    void unauthenticatedRequestsToProtectedAndTrackEndpoints_return401Json() throws Exception {
+        mockMvc.perform(get("/api/v1/orders/" + customerOrderId + "/track"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+
+        mockMvc.perform(get("/api/v1/orders/" + customerOrderId))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+
+        mockMvc.perform(get("/api/v1/orders/my-orders"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
+    @Test
     void cookieOnlyGet_isAllowedForReadEndpoints() throws Exception {
         mockMvc.perform(get("/api/v1/orders/" + customerOrderId)
                         .cookie(new Cookie("JWT", customerToken)))

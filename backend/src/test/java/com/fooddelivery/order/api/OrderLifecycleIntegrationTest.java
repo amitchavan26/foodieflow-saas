@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -41,12 +42,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.fooddelivery.common.event.OrderAcceptedEvent;
 import com.fooddelivery.common.security.CustomUserDetailsService;
 import com.fooddelivery.common.security.JwtService;
+import com.fooddelivery.order.application.OrderService;
 import com.fooddelivery.order.application.OrderTrackingService;
 import com.fooddelivery.order.domain.Order;
 import com.fooddelivery.order.domain.OrderItem;
 import com.fooddelivery.order.domain.OrderStatus;
 import com.fooddelivery.order.infrastructure.OrderRepository;
 import com.fooddelivery.payment.application.PaymentGateway;
+import com.fooddelivery.payment.application.RefundPort;
 import com.fooddelivery.payment.domain.RefundStatus;
 import com.fooddelivery.payment.infrastructure.RefundRepository;
 import com.fooddelivery.restaurant.domain.Restaurant;
@@ -63,6 +66,7 @@ class OrderLifecycleIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private RestaurantRepository restaurantRepository;
     @Autowired private OrderRepository orderRepository;
+    @Autowired private OrderService orderService;
     @Autowired private RefundRepository refundRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private JwtService jwtService;
@@ -72,6 +76,7 @@ class OrderLifecycleIntegrationTest {
 
     @MockitoSpyBean private PaymentGateway paymentGateway;
     @MockitoSpyBean private OrderTrackingService trackingService;
+    @MockitoSpyBean private RefundPort refundPort;
 
     private UUID ownerAId;
     private UUID ownerBId;
@@ -347,6 +352,146 @@ class OrderLifecycleIntegrationTest {
             assertThat(finalOrder.getStatus()).isEqualTo(OrderStatus.ACCEPTED);
             assertThat(refundRepository.findByOrderId(paid.getId())).isEmpty();
         }
+    }
+
+    @Test
+    void concurrentCancelVsAcceptRace_repeated20Times_hasZeroFlakiness() throws Exception {
+        String ownerAToken = tokenFor("lc-ownerA@test.com");
+        String custAToken = tokenFor("lc-custA@test.com");
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 20; i++) {
+                Order paid = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.PAID, Instant.now());
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                Callable<Integer> cancelTask = () -> {
+                    ready.countDown();
+                    start.await();
+                    return mockMvc.perform(post("/api/v1/orders/" + paid.getId() + "/cancel")
+                                    .header("Authorization", "Bearer " + custAToken))
+                            .andReturn().getResponse().getStatus();
+                };
+                Callable<Integer> acceptTask = () -> {
+                    ready.countDown();
+                    start.await();
+                    return mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + paid.getId() + "/accept")
+                                    .header("Authorization", "Bearer " + ownerAToken))
+                            .andReturn().getResponse().getStatus();
+                };
+
+                Future<Integer> cancelFuture = pool.submit(cancelTask);
+                Future<Integer> acceptFuture = pool.submit(acceptTask);
+                ready.await();
+                start.countDown();
+
+                int cancelStatus = cancelFuture.get();
+                int acceptStatus = acceptFuture.get();
+                assertThat(List.of(cancelStatus, acceptStatus))
+                        .as("Iteration %d", i)
+                        .containsExactlyInAnyOrder(200, 409);
+
+                Order finalOrder = orderRepository.findById(paid.getId()).orElseThrow();
+                if (cancelStatus == 200) {
+                    assertThat(finalOrder.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+                    assertThat(refundRepository.findByOrderId(paid.getId())).isPresent();
+                } else {
+                    assertThat(finalOrder.getStatus()).isEqualTo(OrderStatus.ACCEPTED);
+                    assertThat(refundRepository.findByOrderId(paid.getId())).isEmpty();
+                }
+            }
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    @Test
+    void forbiddenAndRepeatedTransitions_return409AcrossAllOwnerAndCustomerEndpoints() throws Exception {
+        String ownerAToken = tokenFor("lc-ownerA@test.com");
+        String custAToken = tokenFor("lc-custA@test.com");
+        Order pending = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.PENDING_PAYMENT, null);
+        Order paid = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.PAID, Instant.now());
+        Order accepted = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.ACCEPTED, Instant.now());
+        Order preparing = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.PREPARING, Instant.now());
+        Order ready = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.READY, Instant.now());
+        Order cancelled = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.CANCELLED, Instant.now());
+
+        // Owner acting on PENDING_PAYMENT -> all 409
+        for (String action : List.of("accept", "preparing", "ready")) {
+            mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + pending.getId() + "/" + action)
+                            .header("Authorization", "Bearer " + ownerAToken))
+                    .andExpect(status().isConflict());
+        }
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + pending.getId() + "/reject")
+                        .header("Authorization", "Bearer " + ownerAToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Unpaid\"}"))
+                .andExpect(status().isConflict());
+
+        // PAID -> preparing, ready -> 409
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + paid.getId() + "/preparing")
+                        .header("Authorization", "Bearer " + ownerAToken))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + paid.getId() + "/ready")
+                        .header("Authorization", "Bearer " + ownerAToken))
+                .andExpect(status().isConflict());
+
+        // ACCEPTED -> accept, reject, ready -> 409
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + accepted.getId() + "/accept")
+                        .header("Authorization", "Bearer " + ownerAToken))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + accepted.getId() + "/reject")
+                        .header("Authorization", "Bearer " + ownerAToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Late\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + accepted.getId() + "/ready")
+                        .header("Authorization", "Bearer " + ownerAToken))
+                .andExpect(status().isConflict());
+
+        // PREPARING -> accept, reject, preparing -> 409
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + preparing.getId() + "/accept")
+                        .header("Authorization", "Bearer " + ownerAToken))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + preparing.getId() + "/reject")
+                        .header("Authorization", "Bearer " + ownerAToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Late\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + preparing.getId() + "/preparing")
+                        .header("Authorization", "Bearer " + ownerAToken))
+                .andExpect(status().isConflict());
+
+        // READY & CANCELLED -> all owner actions 409
+        for (Order terminal : List.of(ready, cancelled)) {
+            for (String action : List.of("accept", "preparing", "ready")) {
+                mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + terminal.getId() + "/" + action)
+                                .header("Authorization", "Bearer " + ownerAToken))
+                        .andExpect(status().isConflict());
+            }
+            mockMvc.perform(post("/api/v1/owner/restaurants/" + restAId + "/orders/" + terminal.getId() + "/reject")
+                            .header("Authorization", "Bearer " + ownerAToken)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Done\"}"))
+                    .andExpect(status().isConflict());
+        }
+
+        // Customer cancel forbidden in ACCEPTED, PREPARING, READY, CANCELLED -> 409
+        for (Order nonCancelable : List.of(accepted, preparing, ready, cancelled)) {
+            mockMvc.perform(post("/api/v1/orders/" + nonCancelable.getId() + "/cancel")
+                            .header("Authorization", "Bearer " + custAToken))
+                    .andExpect(status().isConflict());
+        }
+    }
+
+    @Test
+    @WithMockUser(username = "lc-ownerA@test.com", roles = {"RESTAURANT_OWNER"})
+    void rejectRollback_keepsOrderPaid_andEmitsNoSseEvent() {
+        Order paid = saveOrder(customerAId, restAId, itemAId, "Truffle Pasta", OrderStatus.PAID, Instant.now());
+        Mockito.doThrow(new RuntimeException("Forced refund DB failure"))
+                .when(refundPort).createPendingRefund(eq(paid.getId()), anyLong(), anyString());
+
+        assertThatThrownBy(() -> orderService.rejectOrder(restAId, paid.getId(), "Boom"))
+                .isInstanceOf(RuntimeException.class);
+
+        verify(trackingService, never()).emitStatus(eq(paid.getId()), any(), any());
+        assertThat(orderRepository.findById(paid.getId()).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
     }
 
     @Test
