@@ -56,6 +56,86 @@ export type PaginatedOrdersResponse = {
   empty: boolean;
 };
 
+export type UserMeResponse = {
+  id: string;
+  email: string;
+  fullName: string;
+  role: string;
+  status: string;
+};
+
+export type OpeningHour = {
+  dayOfWeek: number;
+  openTime: string | null;
+  closeTime: string | null;
+  closed: boolean;
+};
+
+export type OwnerRestaurant = {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  cuisine: string | null;
+  phone: string;
+  addressLine: string;
+  latitude: number;
+  longitude: number;
+  status: string;
+  paused: boolean;
+  prepTimeMinutes: number;
+  deliveryRadiusMeters: number;
+  openingHours: OpeningHour[];
+};
+
+export type OnboardRestaurantPayload = {
+  name: string;
+  description?: string;
+  cuisine: string;
+  phone: string;
+  addressLine: string;
+  latitude: number;
+  longitude: number;
+  prepTimeMinutes: number;
+  deliveryRadiusMeters: number;
+  openingHours?: OpeningHour[];
+};
+
+export type UpdateRestaurantPayload = Partial<OnboardRestaurantPayload>;
+
+export type MenuCategory = {
+  id: string;
+  name: string;
+  sortOrder: number;
+};
+
+export type MenuItemDto = {
+  id: string;
+  categoryId: string | null;
+  name: string;
+  description: string | null;
+  priceInCents: number;
+  isAvailable: boolean;
+};
+
+export type CreateMenuItemPayload = {
+  name: string;
+  description?: string;
+  priceInCents: number;
+  categoryId?: string | null;
+  isAvailable?: boolean;
+};
+
+export type UpdateMenuItemPayload = {
+  name?: string;
+  description?: string;
+  priceInCents?: number;
+  categoryId?: string | null;
+  clearCategory?: boolean;
+  isAvailable?: boolean;
+};
+
 function getHeaders(): HeadersInit {
   const headers: HeadersInit = {
     "Content-Type": "application/json",
@@ -69,7 +149,14 @@ function getHeaders(): HeadersInit {
 
 async function readError(response: Response, fallback: string) {
   const errorData = await response.json().catch(() => ({}));
-  return (errorData as { message?: string }).message || fallback;
+  const typed = errorData as { message?: string; details?: Record<string, string> };
+  if (typed.details && typeof typed.details === "object") {
+    const firstMsg = Object.values(typed.details)[0];
+    if (firstMsg) {
+      return firstMsg;
+    }
+  }
+  return typed.message || fallback;
 }
 
 function handleUnauthorized(): never {
@@ -83,90 +170,104 @@ function handleUnauthorized(): never {
   throw new Error("Unauthorized");
 }
 
+async function requestJson<T>(
+  path: string,
+  options: RequestInit = {},
+  fallbackError: string = "Request failed",
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      ...getHeaders(),
+      ...(options.headers || {}),
+    },
+    cache: "no-store",
+  });
+
+  if (response.status === 401) {
+    handleUnauthorized();
+  }
+  if (!response.ok) {
+    throw new Error(await readError(response, fallbackError));
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return response.json() as Promise<T>;
+}
+
+export type RestaurantSummary = {
+  id: string;
+  name: string;
+  addressLine: string;
+  status?: string;
+  prepTimeMinutes?: number;
+  cuisine?: string | null;
+  description?: string | null;
+};
+
 export async function fetchRestaurants(
   lat?: number,
   lng?: number,
   radiusMeters: number = 5000,
-) {
-  const url = new URL(`${API_BASE_URL}/restaurants`);
+): Promise<RestaurantSummary[]> {
+  const params = new URLSearchParams();
   if (lat !== undefined && lng !== undefined) {
-    url.searchParams.append("lat", lat.toString());
-    url.searchParams.append("lng", lng.toString());
-    url.searchParams.append("radiusMeters", radiusMeters.toString());
+    params.append("lat", lat.toString());
+    params.append("lng", lng.toString());
+    params.append("radiusMeters", radiusMeters.toString());
   }
+  const query = params.toString();
+  return requestJson<RestaurantSummary[]>(
+    query ? `/restaurants?${query}` : "/restaurants",
+    {},
+    "Failed to fetch restaurants",
+  );
+}
 
-  const response = await fetch(url.toString(), {
-    headers: getHeaders(),
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error(await readError(response, "Failed to fetch restaurants"));
-  }
-
-  return response.json();
+export async function fetchMenuItems(restaurantId: string): Promise<MenuItemDto[]> {
+  return requestJson<MenuItemDto[]>(
+    `/restaurants/${restaurantId}/menu-items`,
+    {},
+    "Failed to fetch menu items",
+  );
 }
 
 export async function createOrder(
   restaurantId: string,
   payload: CreateOrderPayload,
 ): Promise<CreateOrderResponse> {
-  const response = await fetch(
-    `${API_BASE_URL}/restaurants/${restaurantId}/orders`,
+  return requestJson<CreateOrderResponse>(
+    `/restaurants/${restaurantId}/orders`,
     {
       method: "POST",
-      headers: getHeaders(),
       body: JSON.stringify(payload),
     },
+    "Failed to create order",
   );
-
-  if (response.status === 401) {
-    handleUnauthorized();
-  }
-  if (!response.ok) {
-    throw new Error(await readError(response, "Failed to create order"));
-  }
-
-  return response.json();
 }
 
 export async function fetchMyOrders(
   page: number = 0,
   size: number = 20,
 ): Promise<PaginatedOrdersResponse> {
-  const url = new URL(`${API_BASE_URL}/orders/my-orders`);
-  url.searchParams.append("page", page.toString());
-  url.searchParams.append("size", size.toString());
-
-  const response = await fetch(url.toString(), {
-    headers: getHeaders(),
-    cache: "no-store",
+  const params = new URLSearchParams({
+    page: page.toString(),
+    size: size.toString(),
   });
-
-  if (response.status === 401) {
-    handleUnauthorized();
-  }
-  if (!response.ok) {
-    throw new Error(await readError(response, "Failed to fetch orders"));
-  }
-
-  return response.json();
+  return requestJson<PaginatedOrdersResponse>(
+    `/orders/my-orders?${params.toString()}`,
+    {},
+    "Failed to fetch orders",
+  );
 }
 
 export async function fetchOrder(orderId: string): Promise<OrderHistory> {
-  const response = await fetch(`${API_BASE_URL}/orders/${orderId}`, {
-    headers: getHeaders(),
-    cache: "no-store",
-  });
-
-  if (response.status === 401) {
-    handleUnauthorized();
-  }
-  if (!response.ok) {
-    throw new Error(await readError(response, "Failed to fetch order"));
-  }
-
-  return response.json();
+  return requestJson<OrderHistory>(
+    `/orders/${orderId}`,
+    {},
+    "Failed to fetch order",
+  );
 }
 
 export async function login(email: string, password: string) {
@@ -207,20 +308,181 @@ export async function registerUser(
   return response.json();
 }
 
-export async function fetchMenuItems(restaurantId: string) {
-  const response = await fetch(
-    `${API_BASE_URL}/restaurants/${restaurantId}/menu-items`,
-    {
-      headers: getHeaders(),
-      cache: "no-store",
-    },
-  );
+export async function fetchMe(): Promise<UserMeResponse> {
+  return requestJson<UserMeResponse>("/auth/me", {}, "Failed to fetch profile");
+}
 
-  if (!response.ok) {
-    throw new Error(await readError(response, "Failed to fetch menu items"));
+export async function fetchOnboardingStatus(): Promise<OwnerRestaurant | null> {
+  const response = await fetch(`${API_BASE_URL}/restaurants/onboard/status`, {
+    headers: getHeaders(),
+    cache: "no-store",
+  });
+  if (response.status === 401) {
+    handleUnauthorized();
   }
+  if (response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(await readError(response, "Failed to fetch application status"));
+  }
+  return response.json() as Promise<OwnerRestaurant>;
+}
 
-  return response.json();
+export async function onboardRestaurant(
+  payload: OnboardRestaurantPayload,
+): Promise<OwnerRestaurant> {
+  return requestJson<OwnerRestaurant>(
+    "/restaurants/onboard",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    "Failed to submit restaurant application",
+  );
+}
+
+export async function fetchOwnerRestaurant(): Promise<OwnerRestaurant> {
+  return requestJson<OwnerRestaurant>(
+    "/owner/restaurants/me",
+    {},
+    "Failed to load your restaurant",
+  );
+}
+
+export async function updateOwnerRestaurant(
+  restaurantId: string,
+  payload: UpdateRestaurantPayload,
+): Promise<OwnerRestaurant> {
+  return requestJson<OwnerRestaurant>(
+    `/owner/restaurants/${restaurantId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    "Failed to update restaurant",
+  );
+}
+
+export async function pauseOwnerRestaurant(
+  restaurantId: string,
+): Promise<OwnerRestaurant> {
+  return requestJson<OwnerRestaurant>(
+    `/owner/restaurants/${restaurantId}/pause`,
+    { method: "POST" },
+    "Failed to pause restaurant",
+  );
+}
+
+export async function resumeOwnerRestaurant(
+  restaurantId: string,
+): Promise<OwnerRestaurant> {
+  return requestJson<OwnerRestaurant>(
+    `/owner/restaurants/${restaurantId}/resume`,
+    { method: "POST" },
+    "Failed to resume restaurant",
+  );
+}
+
+export async function fetchOwnerCategories(
+  restaurantId: string,
+): Promise<MenuCategory[]> {
+  return requestJson<MenuCategory[]>(
+    `/owner/restaurants/${restaurantId}/categories`,
+    {},
+    "Failed to load categories",
+  );
+}
+
+export async function createOwnerCategory(
+  restaurantId: string,
+  name: string,
+  sortOrder: number,
+): Promise<MenuCategory> {
+  return requestJson<MenuCategory>(
+    `/owner/restaurants/${restaurantId}/categories`,
+    {
+      method: "POST",
+      body: JSON.stringify({ name, sortOrder }),
+    },
+    "Failed to create category",
+  );
+}
+
+export async function updateOwnerCategory(
+  restaurantId: string,
+  categoryId: string,
+  payload: { name?: string; sortOrder?: number },
+): Promise<MenuCategory> {
+  return requestJson<MenuCategory>(
+    `/owner/restaurants/${restaurantId}/categories/${categoryId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    "Failed to update category",
+  );
+}
+
+export async function deleteOwnerCategory(
+  restaurantId: string,
+  categoryId: string,
+): Promise<void> {
+  return requestJson<void>(
+    `/owner/restaurants/${restaurantId}/categories/${categoryId}`,
+    { method: "DELETE" },
+    "Failed to delete category",
+  );
+}
+
+export async function fetchOwnerMenuItems(
+  restaurantId: string,
+): Promise<MenuItemDto[]> {
+  return requestJson<MenuItemDto[]>(
+    `/owner/restaurants/${restaurantId}/menu-items`,
+    {},
+    "Failed to load menu items",
+  );
+}
+
+export async function createOwnerMenuItem(
+  restaurantId: string,
+  payload: CreateMenuItemPayload,
+): Promise<MenuItemDto> {
+  return requestJson<MenuItemDto>(
+    `/owner/restaurants/${restaurantId}/menu-items`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    "Failed to create menu item",
+  );
+}
+
+export async function updateOwnerMenuItem(
+  restaurantId: string,
+  itemId: string,
+  payload: UpdateMenuItemPayload,
+): Promise<MenuItemDto> {
+  return requestJson<MenuItemDto>(
+    `/owner/restaurants/${restaurantId}/menu-items/${itemId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    "Failed to update menu item",
+  );
+}
+
+export async function deleteOwnerMenuItem(
+  restaurantId: string,
+  itemId: string,
+): Promise<void> {
+  return requestJson<void>(
+    `/owner/restaurants/${restaurantId}/menu-items/${itemId}`,
+    { method: "DELETE" },
+    "Failed to delete menu item",
+  );
 }
 
 export function getApiBaseUrl() {

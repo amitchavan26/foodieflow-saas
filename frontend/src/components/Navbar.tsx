@@ -1,10 +1,11 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { LogOut, ShoppingBag, Package } from "lucide-react";
+import { LogOut, ShoppingBag, Package, Store } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
+import { fetchMe, type UserMeResponse } from "@/lib/api";
 import { getToken, removeToken } from "@/lib/auth";
 
 const emptySubscribe = () => () => {};
@@ -29,10 +30,33 @@ export default function Navbar() {
 
   const isHydrated = useSyncExternalStore(emptySubscribe, () => true, () => false);
   const isLoggedIn = useSyncExternalStore(subscribeAuth, getAuthSnapshot, () => false);
+  const [me, setMe] = useState<UserMeResponse | null>(null);
+
+  useEffect(() => {
+    if (!isLoggedIn) {
+      return;
+    }
+    let cancelled = false;
+    fetchMe()
+      .then((profile) => {
+        if (!cancelled) {
+          setMe(profile);
+        }
+      })
+      .catch(() => {
+        // 401 is handled in api.ts; ignore transient errors in navbar
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoggedIn]);
+
+  const activeUser = isLoggedIn ? me : null;
 
   const handleLogout = () => {
     removeToken();
     clearCart();
+    setMe(null);
     window.dispatchEvent(new Event("auth-change"));
     router.push("/login");
   };
@@ -58,18 +82,39 @@ export default function Navbar() {
             <span className="h-8 w-24 animate-pulse rounded-md bg-gray-100" />
           ) : isLoggedIn ? (
             <>
-              <Link
-                href="/profile/orders"
-                className="flex items-center gap-2 rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50"
-              >
-                <Package className="h-4 w-4" />
-                My orders
-              </Link>
-              <span className="hidden rounded-full bg-orange-50 px-3 py-1 text-orange-700 sm:inline">
-                {items.length > 0
-                  ? `${items.length} in cart · ₹${(totalInCents / 100).toFixed(2)}`
-                  : "Cart is empty"}
-              </span>
+              {activeUser?.role === "RESTAURANT_OWNER" ? (
+                <Link
+                  href="/owner"
+                  className="flex items-center gap-2 rounded-md bg-orange-50 px-3 py-2 font-medium text-orange-700 hover:bg-orange-100"
+                >
+                  <Store className="h-4 w-4" />
+                  Owner Dashboard
+                </Link>
+              ) : (
+                <>
+                  <Link
+                    href="/profile/orders"
+                    className="flex items-center gap-2 rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50"
+                  >
+                    <Package className="h-4 w-4" />
+                    My orders
+                  </Link>
+                  {activeUser?.role === "CUSTOMER" && (
+                    <Link
+                      href="/partner/restaurant"
+                      className="hidden items-center gap-1.5 rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50 sm:flex"
+                    >
+                      <Store className="h-4 w-4" />
+                      Partner with us
+                    </Link>
+                  )}
+                  <span className="hidden rounded-full bg-orange-50 px-3 py-1 text-orange-700 sm:inline">
+                    {items.length > 0
+                      ? `${items.length} in cart · ₹${(totalInCents / 100).toFixed(2)}`
+                      : "Cart is empty"}
+                  </span>
+                </>
+              )}
               <button
                 onClick={handleLogout}
                 className="flex items-center gap-2 rounded-md border border-gray-300 px-3 py-2 font-medium text-gray-700 transition hover:bg-gray-50"
