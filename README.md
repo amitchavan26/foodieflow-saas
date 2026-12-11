@@ -12,21 +12,24 @@
 ## Current status
 
 ### Implemented
-- **Authentication & role-safe registration** — `/api/v1/auth/{register,login,logout}` with JWT (`HttpOnly`, `SameSite=Lax` cookie + response body) and registration locked to `CUSTOMER`.
-- **Geospatial restaurant discovery & menu listing** — PostGIS `ST_DWithin` nearby search (`GET /api/v1/restaurants?lat=&lng=&radiusMeters=`) and available menu items (`GET /api/v1/restaurants/{id}/menu-items`).
-- **Server-priced order creation & Razorpay checkout orders** — `POST /api/v1/restaurants/{id}/orders` computes totals from catalog prices and initializes a Razorpay order via env-configured API keys.
-- **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, and transitions `PENDING_PAYMENT` → `PAID`.
+- **Authentication & role-safe registration** — `/api/v1/auth/{register,login,logout}` with JWT (`HttpOnly`, `SameSite=Lax` cookie + response body, `Secure` configurable via `app.cookie.secure`), `GET /api/v1/auth/me`, and registration locked to `CUSTOMER`.
+- **Geospatial restaurant discovery & storefront details** — PostGIS `ST_DWithin` nearby search (`GET /api/v1/restaurants?lat=&lng=&radiusMeters=`), public restaurant detail (`GET /api/v1/restaurants/{id}` with categories, hours, and available items), and available menu items (`GET /api/v1/restaurants/{id}/menu-items`), hiding `PENDING_APPROVAL`/`SUSPENDED`/paused/deleted restaurants (`404`).
+- **Restaurant onboarding & owner management** — `POST /api/v1/restaurants/onboard` (`CUSTOMER`, one restaurant per owner via `uq_restaurants_owner_active`), `GET /api/v1/restaurants/onboard/status`, `RestaurantOnboardingService.approveRestaurant`, and `/api/v1/owner/restaurants/**` (profile/hours/coordinates update, pause/resume, category & menu item CRUD with `RestaurantAccessService` `404` tenancy checks).
+- **Server-priced order creation & Razorpay checkout orders** — `POST /api/v1/restaurants/{id}/orders` (`CUSTOMER`-only) computes totals from catalog prices (capped by `app.orders.max-total-cents`, default `1000000` paise) and initializes a Razorpay order via env-configured API keys.
+- **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, verifies amount & `INR` currency, skips `CANCELLED` orders, and transitions `PENDING_PAYMENT` → `PAID`.
 - **Order-read tenancy & SSE tracking** — `GET /api/v1/orders/my-orders`, `GET /api/v1/orders/{id}`, and `GET /api/v1/orders/{id}/track` enforce customer ownership (`404` for other users) and stream SSE status updates + heartbeats (with an opt-in, deduplicated dev workflow simulator).
-- **Database schema migrations** — Flyway migrations `V1`–`V7` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
+- **Database schema migrations** — Flyway migrations `V1`–`V9` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
 
 ### Planned
-- Restaurant onboarding, restaurant/menu management endpoints, and tenant UI
 - Order acceptance/rejection (`confirm`), kitchen prep transitions, and `READY` marking
-- Driver assignment/dispatch, driver location pings, and delivery confirmation
-- Admin endpoints and platform operations console
+- Driver onboarding, assignment/dispatch, driver location pings, and delivery confirmation
+- Admin endpoints (including restaurant/driver approval endpoints) and platform operations console
 - Notification module (email / SMS / push) and transactional outbox
 
 ### Known limitations
+- `RESTAURANT_OWNER` accounts cannot place orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
+- Opening hours (`restaurant_opening_hours`) are stored and exposed, and are not yet enforced when placing orders.
+- Admin approval HTTP endpoints arrive in Phase 5 (`RestaurantOnboardingService.approveRestaurant` exists as a service method in Phase 2).
 - The Razorpay webhook validates paid amount, currency (`INR`), and skips already-`CANCELLED` orders, but automatic refund initiation on cancelled/mismatched webhooks is deferred to Phase 3.
 - The order workflow simulator is a dev-only demo flag (`app.workflow-simulator.enabled`) that fakes the order lifecycle without payment.
 - The `dev` profile activates `DevDataSeeder` (seeding known test accounts) and must never be used in production; production runs use `SPRING_PROFILES_ACTIVE=prod` (configured in `backend/Dockerfile`) with env-only secrets.
