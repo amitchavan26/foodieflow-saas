@@ -73,6 +73,11 @@ Modular monolith — one deployable backend, organized by business domain.
 ### Why a modular monolith?
 It keeps transactional boundaries simple while the domain packages (`user`, `restaurant`, `order`, `payment`) stay decoupled, so services can be extracted later without rewriting business logic.
 
+### Architecture notes
+Enforced by `ModularMonolithArchitectureTest` (ArchUnit): feature modules cannot access other modules' `.domain..` or `.infrastructure..` packages directly, and core `common` packages (`persistence`, `exception`, `async`, `DataSeeder`, `SecurityConfig`, `JwtService`, `JwtAuthenticationFilter`, `RateLimitFilter`) have no feature-module dependencies. Known pre-existing exceptions in `common`:
+- `common.config.DevDataSeeder` imports `user` and `restaurant` to seed local dev fixtures.
+- `common.security.CurrentUserService` and `common.security.CustomUserDetailsService` import `user` (`UserRepository`, `UserStatus`).
+
 ## 🧰 Tech Stack
 
 | Layer | Technology |
