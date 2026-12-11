@@ -1,4 +1,5 @@
 # Local development template — copy to src/main/resources/application-dev.yaml (gitignored) and fill in values.
+# Activate explicitly with: $env:SPRING_PROFILES_ACTIVE = "dev"
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/fooddelivery

@@ -23,7 +23,7 @@ import java.util.UUID;
 
 @Slf4j
 @Component
-@Profile("dev")
+@Profile("dev & !prod")
 @RequiredArgsConstructor
 public class DevDataSeeder implements CommandLineRunner {
 

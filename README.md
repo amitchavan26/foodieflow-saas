@@ -29,8 +29,8 @@
 ### Known limitations
 - The Razorpay webhook validates paid amount, currency (`INR`), and skips already-`CANCELLED` orders, but automatic refund initiation on cancelled/mismatched webhooks is deferred to Phase 3.
 - The order workflow simulator is a dev-only demo flag (`app.workflow-simulator.enabled`) that fakes the order lifecycle without payment.
-- The default Spring profile is `dev`, which seeds known test accounts (`DevDataSeeder`) and must not be deployed as-is.
-- CSRF is disabled because mutating requests require an explicit `Authorization: Bearer` JWT (while the `HttpOnly; SameSite=Lax` cookie is accepted for `GET`/`HEAD` only, e.g. SSE); `app.cookie.secure` defaults to `false` for local HTTP and must be `true` in production.
+- The `dev` profile activates `DevDataSeeder` (seeding known test accounts) and must never be used in production; production runs use `SPRING_PROFILES_ACTIVE=prod` (configured in `backend/Dockerfile`) with env-only secrets.
+- CSRF is disabled because mutating requests require an explicit `Authorization: Bearer` JWT (while the `HttpOnly; SameSite=Lax` cookie is accepted for `GET`/`HEAD` only, e.g. SSE); `app.cookie.secure` defaults to `false` for local HTTP and is `true` in `prod`.
 
 ## 🔗 Live Demo
 
@@ -117,7 +117,7 @@ foodieflow-saas/
 
 ## 💻 Running locally (Windows PowerShell)
 
-> **Warning:** The default Spring profile in `application.yaml` is `dev`, which activates `DevDataSeeder` and seeds known test accounts. Never deploy with the default `dev` profile—before any deployment, set `SPRING_PROFILES_ACTIVE` (e.g. `prod`) and provide real secrets via environment variables.
+> **Note:** The default Spring profile is safe (no test data seeded). Activate `dev` explicitly (`$env:SPRING_PROFILES_ACTIVE = "dev"`) to load `application-dev.yaml` and `DevDataSeeder`. Deployments must use `SPRING_PROFILES_ACTIVE=prod` with environment-variable secrets only.
 
 1. Ensure PostgreSQL + PostGIS (`foodieflow-db`) is running and create the local databases:
    ```powershell
@@ -125,8 +125,9 @@ foodieflow-saas/
    docker exec foodieflow-db psql -U postgres -c "CREATE DATABASE fooddelivery_test;"
    ```
 
-2. Copy `backend/application-dev.yaml.example` to `backend/src/main/resources/application-dev.yaml` (gitignored) and fill in local values, or export the required environment variables in PowerShell:
+2. Copy `backend/application-dev.yaml.example` to `backend/src/main/resources/application-dev.yaml` (gitignored) and fill in local values, and export the active `dev` profile (or all required environment variables) in PowerShell:
    ```powershell
+   $env:SPRING_PROFILES_ACTIVE = "dev"
    $env:SPRING_DATASOURCE_URL = "jdbc:postgresql://localhost:5432/fooddelivery"
    $env:SPRING_JPA_HIBERNATE_DDL_AUTO = "validate"
    $env:JWT_SECRET = "<local-256-bit-secret>"
