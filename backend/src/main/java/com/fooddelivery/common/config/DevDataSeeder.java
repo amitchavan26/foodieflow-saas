@@ -8,8 +8,12 @@ import com.fooddelivery.restaurant.domain.RestaurantStatus;
 import com.fooddelivery.restaurant.infrastructure.RestaurantRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.PrecisionModel;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +30,9 @@ public class DevDataSeeder implements CommandLineRunner {
     private final UserRepository userRepository;
     private final RestaurantRepository restaurantRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JdbcTemplate jdbcTemplate;
+
+    private static final GeometryFactory GEOMETRY_FACTORY = new GeometryFactory(new PrecisionModel(), 4326);
 
     @Override
     @Transactional
@@ -67,12 +74,37 @@ public class DevDataSeeder implements CommandLineRunner {
             r.setAddressLine("123 Main St, Foodie City");
             r.setLatitude(new BigDecimal("40.712800"));
             r.setLongitude(new BigDecimal("-74.006000"));
+            r.setLocation(GEOMETRY_FACTORY.createPoint(new Coordinate(-74.006000, 40.712800)));
             r.setStatus(RestaurantStatus.ACTIVE);
             r.setPrepTimeMinutes(30);
             r.setDeliveryRadiusMeters(5000);
             return restaurantRepository.save(r);
         });
+        if (restaurant.getLocation() == null && restaurant.getLatitude() != null && restaurant.getLongitude() != null) {
+            restaurant.setLocation(GEOMETRY_FACTORY.createPoint(
+                    new Coordinate(restaurant.getLongitude().doubleValue(), restaurant.getLatitude().doubleValue())
+            ));
+            restaurant = restaurantRepository.save(restaurant);
+        }
         log.info("Restaurant: {}", restaurant.getId());
+        restaurantRepository.flush();
+
+        Integer menuCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM menu_items WHERE restaurant_id = ?",
+                Integer.class,
+                restaurant.getId()
+        );
+        if (menuCount == null || menuCount == 0) {
+            jdbcTemplate.update(
+                    "INSERT INTO menu_items (id, restaurant_id, name, description, price_in_cents, is_available) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(),
+                    restaurant.getId(),
+                    "Margherita Pizza",
+                    "Classic cheese and tomato pizza",
+                    49900L,
+                    true
+            );
+        }
 
         log.info("Development test data seeded successfully!");
     }
