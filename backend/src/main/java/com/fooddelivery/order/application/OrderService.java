@@ -1,7 +1,9 @@
 package com.fooddelivery.order.application;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -15,17 +17,27 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.fooddelivery.common.event.OrderAcceptedEvent;
+import com.fooddelivery.common.event.OrderCancelledEvent;
+import com.fooddelivery.common.event.OrderPreparingEvent;
+import com.fooddelivery.common.event.OrderReadyEvent;
+import com.fooddelivery.common.event.OrderRejectedEvent;
+import com.fooddelivery.common.event.RefundRequestedEvent;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.api.dto.OrderResponse;
+import com.fooddelivery.order.api.dto.OwnerOrderResponse;
 import com.fooddelivery.order.domain.Order;
 import com.fooddelivery.order.domain.OrderItem;
 import com.fooddelivery.order.domain.OrderPlacedEvent;
 import com.fooddelivery.order.domain.OrderStatus;
 import com.fooddelivery.order.infrastructure.OrderRepository;
 import com.fooddelivery.payment.application.PaymentGateway;
+import com.fooddelivery.payment.application.RefundPort;
 import com.fooddelivery.restaurant.application.MenuCatalogQuery;
 import com.fooddelivery.restaurant.application.MenuCatalogQuery.CatalogItem;
+import com.fooddelivery.restaurant.application.RestaurantOwnershipQuery;
+import com.fooddelivery.user.application.UserAccountPort;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,7 +51,9 @@ public class OrderService implements OrderPaymentService {
     private final MenuCatalogQuery menuCatalogQuery;
     private final PaymentGateway paymentGateway;
     private final ApplicationEventPublisher eventPublisher;
-    private final OrderTrackingService trackingService;
+    private final RestaurantOwnershipQuery restaurantOwnershipQuery;
+    private final UserAccountPort userAccountPort;
+    private final RefundPort refundPort;
 
     private static final String SUPPORTED_CURRENCY = "INR";
 
@@ -86,7 +100,6 @@ public class OrderService implements OrderPaymentService {
             order.addItem(item);
             total += item.lineTotalInCents();
 
-            // Check for order total overflow or excessive amount
             if (total > maxOrderTotalCents) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Order total exceeds maximum allowed amount");
@@ -127,9 +140,232 @@ public class OrderService implements OrderPaymentService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
     }
 
+    @Transactional(readOnly = true)
+    public Page<OwnerOrderResponse> listOwnerOrders(UUID restaurantId, OrderStatus status, Pageable pageable) {
+        restaurantOwnershipQuery.requireOwnedRestaurant(restaurantId);
+        if (status == OrderStatus.PENDING_PAYMENT) {
+            return Page.empty(pageable);
+        }
+        Page<Order> page = orderRepository.findOwnerOrders(restaurantId, status, pageable);
+        Set<UUID> customerIds = page.getContent().stream()
+                .map(Order::getCustomerUserId)
+                .collect(Collectors.toSet());
+        Map<UUID, String> firstNames = userAccountPort.findFirstNamesByIds(customerIds);
+        return page.map(order -> OwnerOrderResponse.fromEntity(
+                order,
+                firstNames.getOrDefault(order.getCustomerUserId(), "Customer")
+        ));
+    }
+
+    @Transactional
+    public OwnerOrderResponse acceptOrder(UUID restaurantId, UUID orderId) {
+        restaurantOwnershipQuery.requireOwnedRestaurant(restaurantId);
+        Order existing = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (existing.getStatus() != OrderStatus.PAID) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be accepted in status " + existing.getStatus()
+            );
+        }
+
+        Instant now = Instant.now();
+        int updated = orderRepository.acceptIfPaid(orderId, restaurantId, now);
+        if (updated == 0) {
+            Order current = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be accepted in status " + current.getStatus()
+            );
+        }
+
+        Order saved = orderRepository.findByIdAndRestaurantId(orderId, restaurantId).orElseThrow();
+        eventPublisher.publishEvent(new OrderAcceptedEvent(
+                saved.getId(),
+                saved.getRestaurantId(),
+                saved.getCustomerUserId(),
+                now
+        ));
+        return toOwnerOrderResponse(saved);
+    }
+
+    @Transactional
+    public OwnerOrderResponse rejectOrder(UUID restaurantId, UUID orderId, String rawReason) {
+        restaurantOwnershipQuery.requireOwnedRestaurant(restaurantId);
+        String reason = rawReason == null ? "" : rawReason.trim();
+        if (reason.isEmpty() || reason.length() > 300) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rejection reason must be between 1 and 300 characters");
+        }
+
+        Order existing = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (existing.getStatus() != OrderStatus.PAID) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be rejected in status " + existing.getStatus()
+            );
+        }
+
+        Instant now = Instant.now();
+        int updated = orderRepository.rejectIfPaid(orderId, restaurantId, reason, now);
+        if (updated == 0) {
+            Order current = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be rejected in status " + current.getStatus()
+            );
+        }
+
+        Order saved = orderRepository.findByIdAndRestaurantId(orderId, restaurantId).orElseThrow();
+        refundPort.createPendingRefund(saved.getId(), saved.getTotalAmountInCents(), reason);
+        eventPublisher.publishEvent(new OrderRejectedEvent(
+                saved.getId(),
+                saved.getRestaurantId(),
+                saved.getCustomerUserId(),
+                saved.getTotalAmountInCents(),
+                saved.getPspPaymentId(),
+                reason,
+                now
+        ));
+        return toOwnerOrderResponse(saved);
+    }
+
+    @Transactional
+    public OwnerOrderResponse markPreparing(UUID restaurantId, UUID orderId) {
+        restaurantOwnershipQuery.requireOwnedRestaurant(restaurantId);
+        Order existing = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (existing.getStatus() != OrderStatus.ACCEPTED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be marked PREPARING in status " + existing.getStatus()
+            );
+        }
+
+        Instant now = Instant.now();
+        int updated = orderRepository.markPreparingIfAccepted(orderId, restaurantId, now);
+        if (updated == 0) {
+            Order current = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be marked PREPARING in status " + current.getStatus()
+            );
+        }
+
+        Order saved = orderRepository.findByIdAndRestaurantId(orderId, restaurantId).orElseThrow();
+        eventPublisher.publishEvent(new OrderPreparingEvent(
+                saved.getId(),
+                saved.getRestaurantId(),
+                saved.getCustomerUserId(),
+                now
+        ));
+        return toOwnerOrderResponse(saved);
+    }
+
+    @Transactional
+    public OwnerOrderResponse markReady(UUID restaurantId, UUID orderId) {
+        restaurantOwnershipQuery.requireOwnedRestaurant(restaurantId);
+        Order existing = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (existing.getStatus() != OrderStatus.PREPARING) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be marked READY in status " + existing.getStatus()
+            );
+        }
+
+        Instant now = Instant.now();
+        int updated = orderRepository.markReadyIfPreparing(orderId, restaurantId, now);
+        if (updated == 0) {
+            Order current = orderRepository.findByIdAndRestaurantId(orderId, restaurantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be marked READY in status " + current.getStatus()
+            );
+        }
+
+        Order saved = orderRepository.findByIdAndRestaurantId(orderId, restaurantId).orElseThrow();
+        eventPublisher.publishEvent(new OrderReadyEvent(
+                saved.getId(),
+                saved.getRestaurantId(),
+                saved.getCustomerUserId(),
+                now
+        ));
+        return toOwnerOrderResponse(saved);
+    }
+
+    @Transactional
+    public OrderResponse cancelOrder(UUID orderId, UUID customerUserId, String rawReason) {
+        Order existing = orderRepository.findByIdAndCustomerUserId(orderId, customerUserId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+
+        OrderStatus targetObserved = existing.getStatus();
+        if (targetObserved != OrderStatus.PENDING_PAYMENT && targetObserved != OrderStatus.PAID) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be cancelled in status " + targetObserved
+            );
+        }
+
+        Instant now = Instant.now();
+        int updated = orderRepository.cancelIfInStatus(orderId, customerUserId, targetObserved, now);
+        if (updated == 0) {
+            Order refreshed = orderRepository.findByIdAndCustomerUserId(orderId, customerUserId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+            if (targetObserved == OrderStatus.PENDING_PAYMENT && refreshed.getStatus() == OrderStatus.PAID) {
+                targetObserved = OrderStatus.PAID;
+                updated = orderRepository.cancelIfInStatus(orderId, customerUserId, OrderStatus.PAID, now);
+                if (updated == 0) {
+                    Order latest = orderRepository.findByIdAndCustomerUserId(orderId, customerUserId)
+                            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Order cannot be cancelled in status " + latest.getStatus()
+                    );
+                }
+            } else {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Order cannot be cancelled in status " + refreshed.getStatus()
+                );
+            }
+        }
+
+        boolean refundRequired = (targetObserved == OrderStatus.PAID);
+        String reason = (rawReason != null && !rawReason.isBlank())
+                ? rawReason.trim()
+                : "Cancelled by customer";
+
+        Order saved = orderRepository.findByIdAndCustomerUserId(orderId, customerUserId).orElseThrow();
+        if (refundRequired) {
+            refundPort.createPendingRefund(saved.getId(), saved.getTotalAmountInCents(), reason);
+        }
+        eventPublisher.publishEvent(new OrderCancelledEvent(
+                saved.getId(),
+                saved.getRestaurantId(),
+                saved.getCustomerUserId(),
+                refundRequired,
+                saved.getTotalAmountInCents(),
+                saved.getPspPaymentId(),
+                reason,
+                now
+        ));
+        return OrderResponse.fromEntity(saved);
+    }
+
     @Override
     @Transactional
-    public PaymentMarkResult markPaid(UUID orderId, String pspOrderId, Long paidAmountInCents, String currency) {
+    public PaymentMarkResult markPaid(
+            UUID orderId,
+            String pspOrderId,
+            String pspPaymentId,
+            Long paidAmountInCents,
+            String currency
+    ) {
         Order order = null;
         if (orderId != null) {
             order = orderRepository.findById(orderId).orElse(null);
@@ -139,11 +375,6 @@ public class OrderService implements OrderPaymentService {
         }
         if (order == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found for payment");
-        }
-        if (order.getStatus() == OrderStatus.CANCELLED) {
-            log.warn("Ignoring payment webhook for already CANCELLED order {} (pspOrderId={}, paidAmount={})",
-                    order.getId(), pspOrderId, paidAmountInCents);
-            return PaymentMarkResult.ORDER_CANCELLED;
         }
         if (currency == null || !SUPPORTED_CURRENCY.equalsIgnoreCase(currency.trim())) {
             log.warn("Rejecting payment webhook currency mismatch for order {}: expected={}, actual={}",
@@ -155,26 +386,61 @@ public class OrderService implements OrderPaymentService {
                     order.getId(), order.getTotalAmountInCents(), paidAmountInCents);
             return PaymentMarkResult.AMOUNT_MISMATCH;
         }
-        if (pspOrderId != null && !pspOrderId.isBlank() && order.getPspOrderId() == null) {
-            order.setPspOrderId(pspOrderId);
+
+        String cleanPspOrderId = (pspOrderId != null && !pspOrderId.isBlank()) ? pspOrderId.trim() : null;
+        String cleanPaymentId = (pspPaymentId != null && !pspPaymentId.isBlank()) ? pspPaymentId.trim() : null;
+
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            return handleCancelledOrderPayment(order, cleanPaymentId);
         }
-        if (!order.markPaid()) {
+
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             log.info("Ignoring duplicate payment for order {} in status {}", order.getId(), order.getStatus());
             return PaymentMarkResult.ALREADY_PAID;
         }
-        orderRepository.save(order);
+
+        Instant now = Instant.now();
+        int updated = orderRepository.markPaidIfPending(order.getId(), cleanPspOrderId, cleanPaymentId, now);
+        if (updated == 0) {
+            Order refreshed = orderRepository.findById(order.getId()).orElse(order);
+            if (refreshed.getStatus() == OrderStatus.CANCELLED) {
+                return handleCancelledOrderPayment(refreshed, cleanPaymentId);
+            }
+            log.info("Ignoring duplicate payment for order {} in status {}", refreshed.getId(), refreshed.getStatus());
+            return PaymentMarkResult.ALREADY_PAID;
+        }
+
         eventPublisher.publishEvent(new OrderPlacedEvent(
                 order.getId(),
                 order.getRestaurantId(),
                 order.getCustomerUserId(),
                 order.getTotalAmountInCents()
         ));
-        trackingService.emitStatus(
-                order.getId(),
-                OrderStatus.PAID,
-                "Payment confirmed. The restaurant can now accept your order."
-        );
         return PaymentMarkResult.MARKED_PAID;
     }
-}
 
+    private PaymentMarkResult handleCancelledOrderPayment(Order order, String cleanPaymentId) {
+        log.warn("Payment webhook arrived for already CANCELLED order {} (pspPaymentId={}, paidAmount={}); creating refund",
+                order.getId(), cleanPaymentId, order.getTotalAmountInCents());
+        if (cleanPaymentId != null && (order.getPspPaymentId() == null || order.getPspPaymentId().isBlank())) {
+            order.setPspPaymentId(cleanPaymentId);
+            orderRepository.save(order);
+        }
+        String resolvedPaymentId = cleanPaymentId != null ? cleanPaymentId : order.getPspPaymentId();
+        refundPort.createPendingRefund(
+                order.getId(),
+                order.getTotalAmountInCents(),
+                "Payment captured after order cancellation"
+        );
+        eventPublisher.publishEvent(new RefundRequestedEvent(order.getId(), resolvedPaymentId, Instant.now()));
+        return PaymentMarkResult.ORDER_CANCELLED;
+    }
+
+    private OwnerOrderResponse toOwnerOrderResponse(Order order) {
+        Map<UUID, String> names = userAccountPort.findFirstNamesByIds(List.of(order.getCustomerUserId()));
+        return OwnerOrderResponse.fromEntity(
+                order,
+                names.getOrDefault(order.getCustomerUserId(), "Customer")
+        );
+    }
+}

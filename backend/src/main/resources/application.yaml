@@ -24,6 +24,11 @@ app:
   orders:
     # Maximum order total in paise (minor units). Default 1000000 = Rs 10,000.
     max-total-cents: ${MAX_ORDER_TOTAL_CENTS:1000000}
+  refunds:
+    max-attempts: ${REFUND_MAX_ATTEMPTS:5}
+    retry-delay-ms: ${REFUND_RETRY_DELAY_MS:60000}
+  scheduling:
+    enabled: ${APP_SCHEDULING_ENABLED:true}
   menu:
     # Maximum menu item price in paise (minor units). Default 500000 = Rs 5,000.
     max-item-price-cents: ${MAX_ITEM_PRICE_CENTS:500000}

@@ -66,7 +66,7 @@ public class OrderTrackingService {
         });
 
         // 1. Emit initial status immediately
-        emit(emitter, order.getStatus(), messageFor(order.getStatus()));
+        emit(emitter, order.getStatus(), messageFor(order.getStatus(), order.getRejectionReason()));
         
         // 2. Schedule heartbeat to keep connection alive
         scheduleHeartbeat(orderId, emitter);
@@ -117,15 +117,18 @@ public class OrderTrackingService {
         }
     }
 
-    private static String messageFor(OrderStatus status) {
+    private static String messageFor(OrderStatus status, String rejectionReason) {
         return switch (status) {
             case PENDING_PAYMENT -> "Waiting for payment confirmation.";
             case PAID, PENDING_ACCEPTANCE -> "Payment confirmed. Waiting for the restaurant to accept.";
-            case ACCEPTED, PREPARING -> "The restaurant is preparing your order.";
+            case ACCEPTED -> "The restaurant accepted your order.";
+            case PREPARING -> "The restaurant is preparing your order.";
             case READY -> "Your order is ready. Assigning a delivery partner.";
             case OUT_FOR_DELIVERY -> "Your order is on the way.";
             case DELIVERED -> "Delivered. Enjoy your meal.";
-            case CANCELLED -> "This order was cancelled.";
+            case CANCELLED -> (rejectionReason != null && !rejectionReason.isBlank())
+                    ? "Order cancelled: " + rejectionReason
+                    : "This order was cancelled.";
         };
     }
 }

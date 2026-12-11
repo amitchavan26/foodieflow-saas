@@ -1,6 +1,9 @@
 package com.fooddelivery.payment.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -21,12 +24,16 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.fooddelivery.order.domain.Order;
 import com.fooddelivery.order.domain.OrderItem;
 import com.fooddelivery.order.domain.OrderStatus;
 import com.fooddelivery.order.infrastructure.OrderRepository;
+import com.fooddelivery.payment.application.PaymentGateway;
+import com.fooddelivery.payment.domain.RefundStatus;
+import com.fooddelivery.payment.infrastructure.RefundRepository;
 import com.fooddelivery.payment.infrastructure.WebhookEventLogRepository;
 import com.fooddelivery.restaurant.domain.Restaurant;
 import com.fooddelivery.restaurant.domain.RestaurantStatus;
@@ -42,8 +49,10 @@ class PaymentWebhookControllerIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private RestaurantRepository restaurantRepository;
     @Autowired private OrderRepository orderRepository;
+    @Autowired private RefundRepository refundRepository;
     @Autowired private WebhookEventLogRepository webhookEventLogRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @MockitoSpyBean private PaymentGateway paymentGateway;
 
     @Value("${razorpay.webhook-secret}")
     private String webhookSecret;
@@ -53,6 +62,7 @@ class PaymentWebhookControllerIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        refundRepository.deleteAll();
         webhookEventLogRepository.deleteAll();
         orderRepository.deleteAll();
         jdbcTemplate.update("DELETE FROM menu_items");
@@ -133,7 +143,10 @@ class PaymentWebhookControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string("ok"));
 
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
+        Order updated = orderRepository.findById(orderId).orElseThrow();
+        assertThat(updated.getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(updated.getPspPaymentId()).isEqualTo("pay_123");
+        assertThat(updated.getPaidAt()).isNotNull();
         assertThat(webhookEventLogRepository.findByEventId(eventId)).isPresent();
     }
 
@@ -145,6 +158,14 @@ class PaymentWebhookControllerIntegrationTest {
                   "id": "%s",
                   "event": "order.paid",
                   "payload": {
+                    "payment": {
+                      "entity": {
+                        "id": "pay_from_order_paid_1",
+                        "amount": 49900,
+                        "currency": "INR",
+                        "order_id": "%s"
+                      }
+                    },
                     "order": {
                       "entity": {
                         "id": "%s",
@@ -156,7 +177,7 @@ class PaymentWebhookControllerIntegrationTest {
                     }
                   }
                 }
-                """.formatted(eventId, pspOrderId, orderId);
+                """.formatted(eventId, pspOrderId, pspOrderId, orderId);
 
         mockMvc.perform(post("/api/v1/webhooks/razorpay")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -165,7 +186,10 @@ class PaymentWebhookControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string("ok"));
 
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
+        Order updated = orderRepository.findById(orderId).orElseThrow();
+        assertThat(updated.getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(updated.getPspPaymentId()).isEqualTo("pay_from_order_paid_1");
+        assertThat(updated.getPaidAt()).isNotNull();
         assertThat(webhookEventLogRepository.findByEventId(eventId)).isPresent();
     }
 
@@ -199,6 +223,7 @@ class PaymentWebhookControllerIntegrationTest {
 
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(webhookEventLogRepository.findByEventId(eventId)).isPresent();
+        assertThat(refundRepository.findByOrderId(orderId)).isEmpty();
     }
 
     @Test
@@ -231,10 +256,14 @@ class PaymentWebhookControllerIntegrationTest {
 
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
         assertThat(webhookEventLogRepository.findByEventId(eventId)).isPresent();
+        assertThat(refundRepository.findByOrderId(orderId)).isEmpty();
     }
 
     @Test
-    void paymentCaptured_doesNotMarkCancelledOrderPaid() throws Exception {
+    void paymentCaptured_doesNotMarkCancelledOrderPaid_andTriggersRefund() throws Exception {
+        doReturn(new PaymentGateway.PspRefund("rfnd_late_cap_1"))
+                .when(paymentGateway).refund(anyString(), anyLong());
+
         Order order = orderRepository.findById(orderId).orElseThrow();
         order.setStatus(OrderStatus.CANCELLED);
         orderRepository.save(order);
@@ -265,8 +294,16 @@ class PaymentWebhookControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string("order_cancelled"));
 
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        Order reloaded = orderRepository.findById(orderId).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(reloaded.getPspPaymentId()).isEqualTo("pay_cancelled");
         assertThat(webhookEventLogRepository.findByEventId(eventId)).isPresent();
+
+        var refund = refundRepository.findByOrderId(orderId).orElseThrow();
+        assertThat(refund.getStatus()).isEqualTo(RefundStatus.PROCESSED);
+        assertThat(refund.getPspRefundId()).isEqualTo("rfnd_late_cap_1");
+        assertThat(refund.getAmountInCents()).isEqualTo(49900L);
+        assertThat(refund.getAttempts()).isEqualTo(1);
     }
 
     private String sign(String payload) throws Exception {

@@ -1,5 +1,8 @@
 package com.fooddelivery.user.application;
 
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -31,6 +34,31 @@ public class UserAccountService implements UserAccountPort {
                         u.getRole().name(),
                         u.getStatus().name()
                 ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, String> findFirstNamesByIds(Collection<UUID> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, String> result = new HashMap<>();
+        for (User user : userRepository.findAllById(userIds)) {
+            result.put(user.getId(), extractFirstName(user.getFullName()));
+        }
+        return result;
+    }
+
+    private static String extractFirstName(String fullName) {
+        if (fullName == null) {
+            return "Customer";
+        }
+        String trimmed = fullName.trim();
+        if (trimmed.isEmpty()) {
+            return "Customer";
+        }
+        int spaceIdx = trimmed.indexOf(' ');
+        return spaceIdx > 0 ? trimmed.substring(0, spaceIdx) : trimmed;
     }
 
     @Override

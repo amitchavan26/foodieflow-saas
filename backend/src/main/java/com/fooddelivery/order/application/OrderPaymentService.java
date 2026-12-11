@@ -4,7 +4,17 @@ import java.util.UUID;
 
 public interface OrderPaymentService {
 
-    PaymentMarkResult markPaid(UUID orderId, String pspOrderId, Long paidAmountInCents, String currency);
+    default PaymentMarkResult markPaid(UUID orderId, String pspOrderId, Long paidAmountInCents, String currency) {
+        return markPaid(orderId, pspOrderId, null, paidAmountInCents, currency);
+    }
+
+    PaymentMarkResult markPaid(
+            UUID orderId,
+            String pspOrderId,
+            String pspPaymentId,
+            Long paidAmountInCents,
+            String currency
+    );
 
     enum PaymentMarkResult {
         MARKED_PAID,

@@ -13,6 +13,10 @@ import com.tngtech.archunit.core.importer.ImportOption;
 /**
  * Enforces modular-monolith boundaries on production classes.
  *
+ * <p>Cross-module domain events live in {@code com.fooddelivery.common.event} so feature modules
+ * (such as {@code delivery} and {@code notification}) can subscribe without importing another
+ * module's {@code .domain} package.
+ *
  * <p>Known pre-existing findings in {@code common} (documented without refactoring):
  * {@code common.config.DevDataSeeder} imports {@code user} and {@code restaurant}, and
  * {@code common.security.CurrentUserService} / {@code CustomUserDetailsService} import
@@ -68,7 +72,8 @@ class ModularMonolithArchitectureTest {
                 .that().resideInAnyPackage(
                         "com.fooddelivery.common.persistence..",
                         "com.fooddelivery.common.exception..",
-                        "com.fooddelivery.common.async.."
+                        "com.fooddelivery.common.async..",
+                        "com.fooddelivery.common.event.."
                 )
                 .or().haveFullyQualifiedName("com.fooddelivery.common.config.DataSeeder")
                 .or().haveFullyQualifiedName("com.fooddelivery.common.security.SecurityConfig")

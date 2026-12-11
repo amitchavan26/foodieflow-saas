@@ -65,6 +65,26 @@ public class RazorpayPaymentGateway implements PaymentGateway {
         }
     }
 
+    @Override
+    public PspRefund refund(String pspPaymentId, long amountInCents) {
+        if (pspPaymentId == null || pspPaymentId.isBlank()) {
+            throw new PaymentGatewayException("Missing PSP payment id");
+        }
+        if (keyId == null || keyId.isBlank() || keySecret == null || keySecret.isBlank()) {
+            throw new PaymentGatewayException("Razorpay is not configured");
+        }
+        try {
+            RazorpayClient client = new RazorpayClient(keyId, keySecret);
+            JSONObject request = new JSONObject();
+            request.put("amount", amountInCents);
+            com.razorpay.Refund created = client.payments.refund(pspPaymentId, request);
+            return new PspRefund(created.get("id"));
+        } catch (RazorpayException e) {
+            log.warn("Razorpay refund failed for payment {}: {}", pspPaymentId, e.getMessage());
+            throw new PaymentGatewayException("Razorpay refund failed: " + e.getMessage(), e);
+        }
+    }
+
     private void requireConfigured() {
         if (keyId == null || keyId.isBlank() || keySecret == null || keySecret.isBlank()) {
             throw new ResponseStatusException(

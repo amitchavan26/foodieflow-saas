@@ -23,6 +23,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.fooddelivery.common.event.RefundRequestedEvent;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.domain.Order;
@@ -30,8 +31,11 @@ import com.fooddelivery.order.domain.OrderPlacedEvent;
 import com.fooddelivery.order.domain.OrderStatus;
 import com.fooddelivery.order.infrastructure.OrderRepository;
 import com.fooddelivery.payment.application.PaymentGateway;
+import com.fooddelivery.payment.application.RefundPort;
 import com.fooddelivery.restaurant.application.MenuCatalogQuery;
+import com.fooddelivery.restaurant.application.RestaurantOwnershipQuery;
 import com.fooddelivery.restaurant.domain.RestaurantStatus;
+import com.fooddelivery.user.application.UserAccountPort;
 
 import static org.mockito.Mockito.never;
 
@@ -42,7 +46,9 @@ class OrderServiceTest {
     @Mock private MenuCatalogQuery menuCatalogQuery;
     @Mock private PaymentGateway paymentGateway;
     @Mock private ApplicationEventPublisher eventPublisher;
-    @Mock private OrderTrackingService trackingService;
+    @Mock private RestaurantOwnershipQuery restaurantOwnershipQuery;
+    @Mock private UserAccountPort userAccountPort;
+    @Mock private RefundPort refundPort;
 
     @InjectMocks
     private OrderService orderService;
@@ -116,22 +122,32 @@ class OrderServiceTest {
     void markPaid_publishesOrderPlacedEventOnce() {
         UUID orderId = UUID.randomUUID();
         Order order = new Order();
+        ReflectionTestUtils.setField(order, "id", orderId);
         order.setRestaurantId(restaurantId);
         order.setCustomerUserId(customerId);
         order.setStatus(OrderStatus.PENDING_PAYMENT);
         order.setTotalAmountInCents(500L);
         order.setDeliveryAddress("Home");
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
-        when(orderRepository.save(order)).thenReturn(order);
 
-        var first = orderService.markPaid(orderId, "order_rzp_1", 500L, "INR");
-        var second = orderService.markPaid(orderId, "order_rzp_1", 500L, "INR");
+        Order paidOrder = new Order();
+        ReflectionTestUtils.setField(paidOrder, "id", orderId);
+        paidOrder.setRestaurantId(restaurantId);
+        paidOrder.setCustomerUserId(customerId);
+        paidOrder.setStatus(OrderStatus.PAID);
+        paidOrder.setTotalAmountInCents(500L);
+        paidOrder.setDeliveryAddress("Home");
+
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order), Optional.of(paidOrder));
+        when(orderRepository.markPaidIfPending(eq(orderId), eq("order_rzp_1"), eq("pay_1"), any()))
+                .thenReturn(1);
+
+        var first = orderService.markPaid(orderId, "order_rzp_1", "pay_1", 500L, "INR");
+        var second = orderService.markPaid(orderId, "order_rzp_1", "pay_1", 500L, "INR");
 
         assertThat(first).isEqualTo(OrderPaymentService.PaymentMarkResult.MARKED_PAID);
         assertThat(second).isEqualTo(OrderPaymentService.PaymentMarkResult.ALREADY_PAID);
         verify(eventPublisher).publishEvent(any(OrderPlacedEvent.class));
-        verify(trackingService).emitStatus(any(), eq(OrderStatus.PAID), any());
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
+        verify(orderRepository).markPaidIfPending(eq(orderId), eq("order_rzp_1"), eq("pay_1"), any());
     }
 
     @Test
@@ -173,22 +189,27 @@ class OrderServiceTest {
     }
 
     @Test
-    void markPaid_ignoresAlreadyCancelledOrder() {
+    void markPaid_recordsPendingRefundForAlreadyCancelledOrder() {
         UUID orderId = UUID.randomUUID();
         Order order = new Order();
+        ReflectionTestUtils.setField(order, "id", orderId);
         order.setRestaurantId(restaurantId);
         order.setCustomerUserId(customerId);
         order.setStatus(OrderStatus.CANCELLED);
         order.setTotalAmountInCents(500L);
         order.setDeliveryAddress("Home");
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.save(order)).thenReturn(order);
 
-        var result = orderService.markPaid(orderId, "order_rzp_1", 500L, "INR");
+        var result = orderService.markPaid(orderId, "order_rzp_1", "pay_late_1", 500L, "INR");
 
         assertThat(result).isEqualTo(OrderPaymentService.PaymentMarkResult.ORDER_CANCELLED);
         assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
-        verify(orderRepository, never()).save(any());
-        verify(eventPublisher, never()).publishEvent(any());
+        assertThat(order.getPspPaymentId()).isEqualTo("pay_late_1");
+        verify(orderRepository).save(order);
+        verify(refundPort).createPendingRefund(eq(orderId), eq(500L), any());
+        verify(eventPublisher).publishEvent(any(RefundRequestedEvent.class));
+        verify(eventPublisher, never()).publishEvent(any(OrderPlacedEvent.class));
     }
 
     @Test

@@ -51,9 +51,10 @@ public class PaymentWebhookController {
                 return ResponseEntity.ok("ignored");
             }
 
+            JsonNode paymentEntity = root.path("payload").path("payment").path("entity");
             JsonNode entity = "order.paid".equals(eventType)
                     ? root.path("payload").path("order").path("entity")
-                    : root.path("payload").path("payment").path("entity");
+                    : paymentEntity;
 
             String eventId = firstNonBlank(root.path("id").asText(null), entity.path("id").asText(null));
             if (eventId == null) {
@@ -74,11 +75,15 @@ public class PaymentWebhookController {
                 return ResponseEntity.ok("duplicate");
             }
 
-            String notesOrderId = entity.path("notes").path("order_id").asText(null);
+            String notesOrderId = firstNonBlank(
+                    entity.path("notes").path("order_id").asText(null),
+                    paymentEntity.path("notes").path("order_id").asText(null)
+            );
             String pspOrderId = firstNonBlank(
                     entity.path("order_id").asText(null),
                     "order.paid".equals(eventType) ? entity.path("id").asText(null) : null
             );
+            String pspPaymentId = firstNonBlank(paymentEntity.path("id").asText(null));
             JsonNode amountNode = "order.paid".equals(eventType) && entity.hasNonNull("amount_paid")
                     ? entity.path("amount_paid")
                     : entity.path("amount");
@@ -87,7 +92,7 @@ public class PaymentWebhookController {
             UUID orderId = parseUuid(notesOrderId);
 
             OrderPaymentService.PaymentMarkResult result =
-                    orderPaymentService.markPaid(orderId, pspOrderId, paidAmountInCents, currency);
+                    orderPaymentService.markPaid(orderId, pspOrderId, pspPaymentId, paidAmountInCents, currency);
             return switch (result) {
                 case MARKED_PAID -> ResponseEntity.ok("ok");
                 case ALREADY_PAID -> ResponseEntity.ok("already_paid");

@@ -65,6 +65,7 @@ tasks.withType<Test> {
     environment("RAZORPAY_WEBHOOK_SECRET", "test-only-not-a-real-webhook-secret")
     environment("RAZORPAY_KEY_ID", "test-only-not-a-real-razorpay-key-id")
     environment("RAZORPAY_KEY_SECRET", "test-only-not-a-real-razorpay-key-secret")
+    environment("APP_SCHEDULING_ENABLED", "false")
 }
 
 // Force the JVM to use UTC to prevent Postgres "Asia/Calcutta" timezone errors
