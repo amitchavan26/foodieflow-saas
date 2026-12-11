@@ -19,10 +19,10 @@ public class MenuItem extends BaseAuditedEntity {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "category_id", nullable = false)
+    @Column(name = "category_id")
     private UUID categoryId;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "category_id", insertable = false, updatable = false)
     private MenuCategory category;
 

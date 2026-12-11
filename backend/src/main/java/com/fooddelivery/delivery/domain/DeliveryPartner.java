@@ -1,5 +1,7 @@
 package com.fooddelivery.delivery.domain;
 
+import java.util.UUID;
+
 import com.fooddelivery.common.persistence.BaseAuditedEntity;
 
 import jakarta.persistence.Column;
@@ -7,47 +9,27 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 @Entity
 @Table(name = "delivery_partners")
+@Getter
+@Setter
+@NoArgsConstructor
 public class DeliveryPartner extends BaseAuditedEntity {
 
-    @Column(nullable = false, unique = true, length = 320)
-    private String email;
+    @Column(name = "user_id", nullable = false, unique = true, updatable = false)
+    private UUID userId;
 
-    @Column(nullable = false, unique = true, length = 20)
-    private String phone;
+    @Column(name = "vehicle_type", length = 50)
+    private String vehicleType;
 
-    @Column(name = "password_hash", nullable = false, length = 255)
-    private String passwordHash;
-
-    @Column(name = "full_name", nullable = false, length = 200)
-    private String fullName;
+    @Column(name = "license_number", length = 100)
+    private String licenseNumber;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
-    private DeliveryPartnerStatus status = DeliveryPartnerStatus.OFFLINE;
-
-    protected DeliveryPartner() {
-    }
-
-    public String getEmail() {
-        return email;
-    }
-
-    public String getPhone() {
-        return phone;
-    }
-
-    public String getPasswordHash() {
-        return passwordHash;
-    }
-
-    public String getFullName() {
-        return fullName;
-    }
-
-    public DeliveryPartnerStatus getStatus() {
-        return status;
-    }
+    private DeliveryPartnerStatus status = DeliveryPartnerStatus.PENDING_APPROVAL;
 }
