@@ -303,6 +303,22 @@ export default function OwnerOrdersPage() {
                         Customer: {order.customerFirstName}
                       </p>
                       <p className="text-sm text-gray-600">{order.deliveryAddress}</p>
+                      {(order.status === "READY" ||
+                        order.status === "OUT_FOR_DELIVERY" ||
+                        order.status === "DELIVERED") && (
+                        <p className="mt-1 text-xs font-medium">
+                          {order.driverAssigned ? (
+                            <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-teal-800">
+                              Driver assigned: {order.driverFirstName || "Driver"} (
+                              {order.deliveryStatus || "ASSIGNED"})
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-amber-800">
+                              Waiting for driver
+                            </span>
+                          )}
+                        </p>
+                      )}
                       {order.rejectionReason && (
                         <p className="mt-1 text-sm text-red-700">
                           Rejection reason: {order.rejectionReason}

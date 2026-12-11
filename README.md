@@ -18,15 +18,18 @@
 - **Server-priced order creation & Razorpay checkout orders** — `POST /api/v1/restaurants/{id}/orders` (`CUSTOMER`-only) computes totals from catalog prices (capped by `app.orders.max-total-cents`, default `1000000` paise) and initializes a Razorpay order via env-configured API keys.
 - **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, verifies amount & `INR` currency, stores `psp_payment_id` and `paid_at`, initiates a refund if a valid payment arrives for an already-`CANCELLED` order, and transitions `PENDING_PAYMENT` → `PAID`.
 - **Order lifecycle, refunds & SSE tracking** — `GET /api/v1/orders/my-orders`, `GET /api/v1/orders/{id}`, `POST /api/v1/orders/{orderId}/cancel`, and `GET /api/v1/orders/{id}/track` for customers, plus `/api/v1/owner/restaurants/{restaurantId}/orders` (`list`, `accept`, `reject`, `preparing`, `ready`) for owners. Concurrency-safe conditional transitions emit cross-module events (`com.fooddelivery.common.event`) and `AFTER_COMMIT` SSE updates, while rejections/paid cancellations record `refunds` processed `AFTER_COMMIT` via `PaymentGateway.refund` with bounded retries. `PENDING_ACCEPTANCE` remains an unused legacy enum value.
-- **Database schema migrations** — Flyway migrations `V1`–`V10` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
+- **Driver onboarding, PostGIS dispatch & delivery tracking** — `POST /api/v1/driver/onboard` (`CUSTOMER`-only, `PENDING_APPROVAL`), `GET /api/v1/driver/onboard/status`, `DriverOnboardingService.approveDriver` (promotes role via `UserAccountPort`), and `ROLE_DRIVER` endpoints (`/api/v1/driver/profile`, `PATCH /availability`, `POST /location`, `GET /orders`, `POST /orders/{orderId}/{pickup,deliver}`). On `OrderReadyEvent` (`AFTER_COMMIT`), PostGIS `ST_DWithin`/`ST_Distance` with `FOR UPDATE SKIP LOCKED` assigns the nearest `ONLINE` driver (fresh location within `app.dispatch.location-max-age-seconds=300` and within `app.dispatch.max-distance-meters=15000`; deterministic tie-break: `available_since ASC`, then `id ASC`), with scheduled retries and immediate dispatch when drivers go `ONLINE` or ping location. `GET /api/v1/orders/{orderId}/delivery` exposes driver first name, vehicle type, delivery status, and coarse location (3 decimals) only while `OUT_FOR_DELIVERY`.
+- **Database schema migrations** — Flyway migrations `V1`–`V11` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
 
 ### Planned
-- Driver onboarding, assignment/dispatch, driver location pings, and delivery confirmation
-- Admin endpoints (including restaurant/driver approval endpoints) and platform operations console
+- Admin endpoints (including restaurant/driver approval endpoints and force-reassign actions) and platform operations console
 - Notification module (email / SMS / push) and transactional outbox
 
 ### Known limitations
-- `RESTAURANT_OWNER` accounts cannot place orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
+- `RESTAURANT_OWNER` and `DRIVER` accounts cannot place orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
+- There is no driver decline or reassignment timeout flow yet in Phase 4: a driver who never picks up an assigned order leaves it stuck in `READY` until Phase 5 admin force-reassign/cancel actions arrive.
+- Driver location privacy & retention: only the latest driver coordinate (`current_location`, `last_location_at`) is stored (no historical bread-crumbing). Drivers see only customer first name, delivery address, restaurant name/address, total, and status (no email or phone); customers see only driver first name, vehicle type, delivery status, and a 3-decimal coarse coordinate strictly while `OUT_FOR_DELIVERY`.
+- Restaurants with `NULL` PostGIS `location` cannot be dispatched and remain `READY`.
 - Opening hours (`restaurant_opening_hours`) are stored and exposed, and are not yet enforced when placing orders.
 - Admin approval HTTP endpoints arrive in Phase 5 (`RestaurantOnboardingService.approveRestaurant` exists as a service method in Phase 2).
 - Razorpay webhooks with mismatched paid amount or currency remain unpaid and are NOT auto-refunded (logged as warnings and recorded in `webhook_event_logs`).
@@ -124,6 +127,10 @@ foodieflow-saas/
 | POST | `/api/v1/orders/{id}/cancel` | Customer cancels own unpaid/paid order |
 | GET | `/api/v1/owner/restaurants/{id}/orders` | Owner paid order board |
 | POST | `/api/v1/owner/restaurants/{id}/orders/{orderId}/{accept\|reject\|preparing\|ready}` | Owner order lifecycle transitions |
+| POST | `/api/v1/driver/onboard` | Customer applies as delivery driver |
+| PATCH / POST | `/api/v1/driver/{availability,location}` | Driver availability toggle and latest GPS ping |
+| POST | `/api/v1/driver/orders/{orderId}/{pickup\|deliver}` | Driver pickup and delivery transitions |
+| GET | `/api/v1/orders/{id}/delivery` | Customer delivery partner & coarse location view |
 
 ## 💻 Running locally (Windows PowerShell)
 

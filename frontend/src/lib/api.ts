@@ -66,6 +66,66 @@ export type OwnerOrder = {
   readyAt: string | null;
   cancelledAt: string | null;
   items: OrderHistoryItem[];
+  driverAssigned?: boolean;
+  driverFirstName?: string | null;
+  deliveryStatus?: string | null;
+};
+
+export type DriverProfile = {
+  id: string;
+  userId: string;
+  vehicleType: string;
+  licenseNumber: string;
+  status: string;
+  hasLocation: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  lastLocationAt: string | null;
+  availableSince: string | null;
+};
+
+export type OnboardDriverPayload = {
+  vehicleType: string;
+  licenseNumber: string;
+};
+
+export type DriverOrder = {
+  orderId: string;
+  deliveryStatus: string;
+  orderStatus: string | null;
+  restaurantName: string;
+  restaurantAddress: string;
+  customerFirstName: string;
+  deliveryAddress: string;
+  totalAmountInCents: number;
+  assignedAt: string;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
+};
+
+export type PaginatedDriverOrdersResponse = {
+  content: DriverOrder[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  first: boolean;
+  last: boolean;
+  empty: boolean;
+};
+
+export type CustomerDeliveryInfo = {
+  orderId: string;
+  orderStatus: string;
+  assigned: boolean;
+  driverFirstName: string | null;
+  vehicleType: string | null;
+  deliveryStatus: string | null;
+  coarseLatitude: number | null;
+  coarseLongitude: number | null;
+  assignedAt: string | null;
+  pickedUpAt: string | null;
+  deliveredAt: string | null;
 };
 
 export type PaginatedOwnerOrdersResponse = {
@@ -603,4 +663,114 @@ export async function deleteOwnerMenuItem(
 
 export function getApiBaseUrl() {
   return API_BASE_URL;
+}
+
+export async function fetchDriverOnboardingStatus(): Promise<DriverProfile | null> {
+  const response = await fetch(`${API_BASE_URL}/driver/onboard/status`, {
+    headers: getHeaders(),
+    cache: "no-store",
+  });
+  if (response.status === 401) {
+    handleUnauthorized();
+  }
+  if (response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(await readError(response, "Failed to fetch driver application status"));
+  }
+  return response.json() as Promise<DriverProfile>;
+}
+
+export async function onboardDriver(
+  payload: OnboardDriverPayload,
+): Promise<DriverProfile> {
+  return requestJson<DriverProfile>(
+    "/driver/onboard",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    "Failed to submit driver application",
+  );
+}
+
+export async function fetchDriverProfile(): Promise<DriverProfile> {
+  return requestJson<DriverProfile>(
+    "/driver/profile",
+    {},
+    "Failed to load driver profile",
+  );
+}
+
+export async function updateDriverAvailability(
+  online: boolean,
+): Promise<DriverProfile> {
+  return requestJson<DriverProfile>(
+    "/driver/availability",
+    {
+      method: "PATCH",
+      body: JSON.stringify({ online }),
+    },
+    "Failed to update driver availability",
+  );
+}
+
+export async function updateDriverLocation(
+  latitude: number,
+  longitude: number,
+): Promise<DriverProfile> {
+  return requestJson<DriverProfile>(
+    "/driver/location",
+    {
+      method: "POST",
+      body: JSON.stringify({ latitude, longitude }),
+    },
+    "Failed to update driver location",
+  );
+}
+
+export async function fetchDriverOrders(
+  active?: boolean,
+  page: number = 0,
+  size: number = 20,
+): Promise<PaginatedDriverOrdersResponse> {
+  const params = new URLSearchParams({
+    page: page.toString(),
+    size: size.toString(),
+  });
+  if (typeof active === "boolean") {
+    params.set("active", String(active));
+  }
+  return requestJson<PaginatedDriverOrdersResponse>(
+    `/driver/orders?${params.toString()}`,
+    {},
+    "Failed to load driver orders",
+  );
+}
+
+export async function pickupDriverOrder(orderId: string): Promise<DriverOrder> {
+  return requestJson<DriverOrder>(
+    `/driver/orders/${orderId}/pickup`,
+    { method: "POST" },
+    "Failed to mark order as picked up",
+  );
+}
+
+export async function deliverDriverOrder(orderId: string): Promise<DriverOrder> {
+  return requestJson<DriverOrder>(
+    `/driver/orders/${orderId}/deliver`,
+    { method: "POST" },
+    "Failed to mark order as delivered",
+  );
+}
+
+export async function fetchOrderDelivery(
+  orderId: string,
+): Promise<CustomerDeliveryInfo> {
+  return requestJson<CustomerDeliveryInfo>(
+    `/orders/${orderId}/delivery`,
+    {},
+    "Failed to load delivery status",
+  );
 }

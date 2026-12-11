@@ -12,7 +12,13 @@ import {
   RefreshCw,
   XCircle,
 } from "lucide-react";
-import { cancelMyOrder, fetchOrder, type OrderHistory } from "@/lib/api";
+import {
+  cancelMyOrder,
+  fetchOrder,
+  fetchOrderDelivery,
+  type CustomerDeliveryInfo,
+  type OrderHistory,
+} from "@/lib/api";
 import { getToken } from "@/lib/auth";
 
 const STATUS_STEPS = [
@@ -49,6 +55,7 @@ function TrackOrderContent() {
   const orderId = params.id as string;
 
   const [order, setOrder] = useState<OrderHistory | null>(null);
+  const [delivery, setDelivery] = useState<CustomerDeliveryInfo | null>(null);
   const [currentStatus, setCurrentStatus] = useState("PENDING_PAYMENT");
   const [statusMessage, setStatusMessage] = useState("Loading order...");
   const [error, setError] = useState("");
@@ -100,6 +107,11 @@ function TrackOrderContent() {
         if (cancelled) return;
         setOrder(fetched);
         setCurrentStatus(fetched.status);
+        void fetchOrderDelivery(orderId)
+          .then((d) => {
+            if (!cancelled) setDelivery(d);
+          })
+          .catch(() => {});
         setStatusMessage(
           fetched.status === "CANCELLED"
             ? fetched.rejectionReason
@@ -154,6 +166,17 @@ function TrackOrderContent() {
                     void fetchOrder(orderId)
                       .then((latest) => {
                         if (!cancelled) setOrder(latest);
+                      })
+                      .catch(() => {});
+                  }
+                  if (
+                    data.status === "READY" ||
+                    data.status === "OUT_FOR_DELIVERY" ||
+                    data.status === "DELIVERED"
+                  ) {
+                    void fetchOrderDelivery(orderId)
+                      .then((d) => {
+                        if (!cancelled) setDelivery(d);
                       })
                       .catch(() => {});
                   }
@@ -280,6 +303,38 @@ function TrackOrderContent() {
                 <span className="font-medium">{statusMessage}</span>
                 {isReconnecting && <RefreshCw className="h-4 w-4 animate-spin" />}
               </div>
+
+              {(currentStatus === "READY" ||
+                currentStatus === "OUT_FOR_DELIVERY" ||
+                currentStatus === "DELIVERED") && (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-800 space-y-1">
+                  {delivery?.assigned ? (
+                    <>
+                      <p className="font-semibold text-gray-900">
+                        Delivery Partner: {delivery.driverFirstName}
+                        {delivery.vehicleType ? ` · ${delivery.vehicleType}` : ""}
+                      </p>
+                      <p className="text-gray-600">
+                        Delivery status:{" "}
+                        <span className="font-medium">{delivery.deliveryStatus}</span>
+                      </p>
+                      {currentStatus === "OUT_FOR_DELIVERY" &&
+                        delivery.coarseLatitude != null &&
+                        delivery.coarseLongitude != null && (
+                          <p className="font-mono text-xs text-gray-600">
+                            Approx. driver location:{" "}
+                            {delivery.coarseLatitude.toFixed(3)},{" "}
+                            {delivery.coarseLongitude.toFixed(3)}
+                          </p>
+                        )}
+                    </>
+                  ) : (
+                    <p className="text-gray-600">
+                      Searching for nearest available delivery driver...
+                    </p>
+                  )}
+                </div>
+              )}
 
             <div className="relative">
               {STATUS_STEPS.map((step, index) => {

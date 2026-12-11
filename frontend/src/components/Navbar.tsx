@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { LogOut, ShoppingBag, Package, Store } from "lucide-react";
+import { LogOut, ShoppingBag, Package, Store, Bike } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 import { fetchMe, type UserMeResponse } from "@/lib/api";
@@ -86,38 +86,55 @@ export default function Navbar() {
                 <>
                   <Link
                     href="/owner/orders"
-                    className="flex items-center gap-2 rounded-md bg-orange-600 px-3 py-2 font-medium text-white hover:bg-orange-700"
+                    className="flex items-center gap-2 whitespace-nowrap rounded-md bg-orange-600 px-3 py-2 font-medium text-white hover:bg-orange-700"
                   >
                     <Package className="h-4 w-4" />
                     Order Board
                   </Link>
                   <Link
                     href="/owner"
-                    className="flex items-center gap-2 rounded-md bg-orange-50 px-3 py-2 font-medium text-orange-700 hover:bg-orange-100"
+                    className="flex items-center gap-2 whitespace-nowrap rounded-md bg-orange-50 px-3 py-2 font-medium text-orange-700 hover:bg-orange-100"
                   >
                     <Store className="h-4 w-4" />
                     Owner Dashboard
                   </Link>
                 </>
+              ) : activeUser?.role === "DRIVER" ? (
+                <Link
+                  href="/driver"
+                  className="flex items-center gap-2 whitespace-nowrap rounded-md bg-orange-600 px-3 py-2 font-medium text-white hover:bg-orange-700"
+                >
+                  <Bike className="h-4 w-4" />
+                  Driver Dashboard
+                </Link>
               ) : (
                 <>
                   <Link
                     href="/profile/orders"
-                    className="flex items-center gap-2 rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50"
+                    className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50"
                   >
                     <Package className="h-4 w-4" />
                     My orders
                   </Link>
                   {activeUser?.role === "CUSTOMER" && (
-                    <Link
-                      href="/partner/restaurant"
-                      className="hidden items-center gap-1.5 rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50 sm:flex"
-                    >
-                      <Store className="h-4 w-4" />
-                      Partner with us
-                    </Link>
+                    <>
+                      <Link
+                        href="/partner/restaurant"
+                        className="hidden items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50 sm:flex"
+                      >
+                        <Store className="h-4 w-4" />
+                        Partner with us
+                      </Link>
+                      <Link
+                        href="/partner/driver"
+                        className="hidden items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 font-medium text-gray-700 hover:bg-gray-50 md:flex"
+                      >
+                        <Bike className="h-4 w-4" />
+                        Deliver with us
+                      </Link>
+                    </>
                   )}
-                  <span className="hidden rounded-full bg-orange-50 px-3 py-1 text-orange-700 sm:inline">
+                  <span className="hidden whitespace-nowrap rounded-full bg-orange-50 px-3 py-1 text-orange-700 sm:inline">
                     {items.length > 0
                       ? `${items.length} in cart · ₹${(totalInCents / 100).toFixed(2)}`
                       : "Cart is empty"}
