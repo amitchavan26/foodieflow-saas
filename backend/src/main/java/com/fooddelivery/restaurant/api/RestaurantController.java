@@ -2,18 +2,20 @@ package com.fooddelivery.restaurant.api;
 
 import com.fooddelivery.restaurant.domain.Restaurant;
 import com.fooddelivery.restaurant.domain.RestaurantStatus;
+import com.fooddelivery.restaurant.api.dto.PublicRestaurantDetailResponse;
 import com.fooddelivery.restaurant.api.dto.RestaurantResponse;
+import com.fooddelivery.restaurant.application.RestaurantManagementService;
 import com.fooddelivery.restaurant.infrastructure.RestaurantRepository;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @RestController
@@ -22,6 +24,7 @@ import java.util.stream.Collectors;
 public class RestaurantController {
 
     private final RestaurantRepository restaurantRepository;
+    private final RestaurantManagementService managementService;
 
     // Validation constants
     private static final double MIN_LAT = -90.0;
@@ -47,17 +50,18 @@ public class RestaurantController {
         if (lat != null && lng != null) {
             restaurants = restaurantRepository.findNearbyRestaurants(lat, lng, radiusMeters);
         } else {
-            // Fallback to all active restaurants
-            restaurants = restaurantRepository.findAll().stream()
-                .filter(r -> r.getStatus() == RestaurantStatus.ACTIVE
-                        && !r.isPaused()
-                        && r.getDeletedAt() == null)
-                .toList();
+            // Fallback to all active, unpaused, non-deleted restaurants
+            restaurants = restaurantRepository.findByStatusAndPausedFalseAndDeletedAtIsNull(RestaurantStatus.ACTIVE);
         }
 
         return restaurants.stream()
             .map(RestaurantResponse::fromEntity)
             .collect(Collectors.toList());
+    }
+
+    @GetMapping("/{restaurantId}")
+    public PublicRestaurantDetailResponse getRestaurant(@PathVariable UUID restaurantId) {
+        return managementService.getPublicRestaurant(restaurantId);
     }
 
     private void validateCoordinates(double lat, double lng, double radiusMeters) {

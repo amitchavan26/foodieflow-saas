@@ -19,6 +19,8 @@ app:
     allowed-origin-patterns: ${CORS_ALLOWED_ORIGINS}
   workflow-simulator:
     enabled: false
+  menu:
+    max-item-price-cents: ${MAX_ITEM_PRICE_CENTS:500000}
 
 razorpay:
   key-id: ${RAZORPAY_KEY_ID}

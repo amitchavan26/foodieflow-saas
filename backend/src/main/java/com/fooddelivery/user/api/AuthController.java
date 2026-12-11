@@ -3,9 +3,12 @@ package com.fooddelivery.user.api;
 import com.fooddelivery.user.api.dto.AuthResponse;
 import com.fooddelivery.user.api.dto.LoginRequest;
 import com.fooddelivery.user.api.dto.RegisterRequest;
+import com.fooddelivery.user.api.dto.UserMeResponse;
+import com.fooddelivery.user.application.UserAccountPort;
 import com.fooddelivery.user.domain.User;
 import com.fooddelivery.user.domain.UserStatus;
 import com.fooddelivery.user.infrastructure.UserRepository;
+import com.fooddelivery.common.security.CurrentUserService;
 import com.fooddelivery.common.security.JwtService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletResponse;
@@ -14,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -32,6 +36,8 @@ public class AuthController {
     private final UserRepository userRepository;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
+    private final CurrentUserService currentUserService;
+    private final UserAccountPort userAccountPort;
 
     @Value("${app.cookie.secure:false}")
     private boolean cookieSecure;
@@ -76,6 +82,20 @@ public class AuthController {
     public ResponseEntity<Void> logout(HttpServletResponse response) {
         clearAuthCookie(response);
         return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<UserMeResponse> me() {
+        var summary = userAccountPort.findById(currentUserService.getCurrentUserId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        return ResponseEntity.ok(new UserMeResponse(
+                summary.id(),
+                summary.email(),
+                summary.fullName(),
+                summary.role(),
+                summary.status()
+        ));
     }
 
     // Helper to generate token with correct authorities
