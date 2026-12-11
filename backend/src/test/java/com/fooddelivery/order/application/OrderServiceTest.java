@@ -20,6 +20,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
@@ -31,6 +32,8 @@ import com.fooddelivery.order.infrastructure.OrderRepository;
 import com.fooddelivery.payment.application.PaymentGateway;
 import com.fooddelivery.restaurant.application.MenuCatalogQuery;
 import com.fooddelivery.restaurant.domain.RestaurantStatus;
+
+import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 class OrderServiceTest {
@@ -121,11 +124,90 @@ class OrderServiceTest {
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
         when(orderRepository.save(order)).thenReturn(order);
 
-        orderService.markPaid(orderId, "order_rzp_1");
-        orderService.markPaid(orderId, "order_rzp_1");
+        var first = orderService.markPaid(orderId, "order_rzp_1", 500L, "INR");
+        var second = orderService.markPaid(orderId, "order_rzp_1", 500L, "INR");
 
+        assertThat(first).isEqualTo(OrderPaymentService.PaymentMarkResult.MARKED_PAID);
+        assertThat(second).isEqualTo(OrderPaymentService.PaymentMarkResult.ALREADY_PAID);
         verify(eventPublisher).publishEvent(any(OrderPlacedEvent.class));
         verify(trackingService).emitStatus(any(), eq(OrderStatus.PAID), any());
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
+    }
+
+    @Test
+    void markPaid_rejectsAmountMismatch() {
+        UUID orderId = UUID.randomUUID();
+        Order order = new Order();
+        order.setRestaurantId(restaurantId);
+        order.setCustomerUserId(customerId);
+        order.setStatus(OrderStatus.PENDING_PAYMENT);
+        order.setTotalAmountInCents(500L);
+        order.setDeliveryAddress("Home");
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+
+        var result = orderService.markPaid(orderId, "order_rzp_1", 400L, "INR");
+
+        assertThat(result).isEqualTo(OrderPaymentService.PaymentMarkResult.AMOUNT_MISMATCH);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        verify(orderRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void markPaid_rejectsCurrencyMismatch() {
+        UUID orderId = UUID.randomUUID();
+        Order order = new Order();
+        order.setRestaurantId(restaurantId);
+        order.setCustomerUserId(customerId);
+        order.setStatus(OrderStatus.PENDING_PAYMENT);
+        order.setTotalAmountInCents(500L);
+        order.setDeliveryAddress("Home");
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+
+        var result = orderService.markPaid(orderId, "order_rzp_1", 500L, "USD");
+
+        assertThat(result).isEqualTo(OrderPaymentService.PaymentMarkResult.CURRENCY_MISMATCH);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        verify(orderRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void markPaid_ignoresAlreadyCancelledOrder() {
+        UUID orderId = UUID.randomUUID();
+        Order order = new Order();
+        order.setRestaurantId(restaurantId);
+        order.setCustomerUserId(customerId);
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setTotalAmountInCents(500L);
+        order.setDeliveryAddress("Home");
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+
+        var result = orderService.markPaid(orderId, "order_rzp_1", 500L, "INR");
+
+        assertThat(result).isEqualTo(OrderPaymentService.PaymentMarkResult.ORDER_CANCELLED);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+        verify(orderRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void createOrder_enforcesConfigurableMaxOrderTotalCents() {
+        ReflectionTestUtils.setField(orderService, "maxOrderTotalCents", 50_000L);
+        when(menuCatalogQuery.findOrderableRestaurant(restaurantId)).thenReturn(Optional.of(
+                new MenuCatalogQuery.OrderableRestaurant(restaurantId, customerId, RestaurantStatus.ACTIVE, false)
+        ));
+        when(menuCatalogQuery.findItems(eq(restaurantId), any())).thenReturn(List.of(
+                new MenuCatalogQuery.CatalogItem(menuItemId, restaurantId, "Pizza", 30_000, true, null)
+        ));
+
+        CreateOrderRequest request = new CreateOrderRequest(
+                "12 MG Road",
+                List.of(new CreateOrderRequest.OrderItemRequest(menuItemId, 2))
+        );
+
+        assertThatThrownBy(() -> orderService.createOrder(restaurantId, customerId, request))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("maximum allowed amount");
     }
 }

@@ -27,10 +27,10 @@
 - Notification module (email / SMS / push) and transactional outbox
 
 ### Known limitations
-- The Razorpay webhook does not compare the paid amount against the order total or handle already-cancelled orders.
+- The Razorpay webhook validates paid amount, currency (`INR`), and skips already-`CANCELLED` orders, but automatic refund initiation on cancelled/mismatched webhooks is deferred to Phase 3.
 - The order workflow simulator is a dev-only demo flag (`app.workflow-simulator.enabled`) that fakes the order lifecycle without payment.
 - The default Spring profile is `dev`, which seeds known test accounts (`DevDataSeeder`) and must not be deployed as-is.
-- CSRF protection is disabled and the auth cookie is not marked `Secure`, which must be addressed before any deployment.
+- CSRF is disabled because mutating requests require an explicit `Authorization: Bearer` JWT (while the `HttpOnly; SameSite=Lax` cookie is accepted for `GET`/`HEAD` only, e.g. SSE); `app.cookie.secure` defaults to `false` for local HTTP and must be `true` in production.
 
 ## 🔗 Live Demo
 

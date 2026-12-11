@@ -79,9 +79,22 @@ public class PaymentWebhookController {
                     entity.path("order_id").asText(null),
                     "order.paid".equals(eventType) ? entity.path("id").asText(null) : null
             );
+            JsonNode amountNode = "order.paid".equals(eventType) && entity.hasNonNull("amount_paid")
+                    ? entity.path("amount_paid")
+                    : entity.path("amount");
+            Long paidAmountInCents = amountNode.isIntegralNumber() ? amountNode.asLong() : null;
+            String currency = firstNonBlank(entity.path("currency").asText(null));
             UUID orderId = parseUuid(notesOrderId);
-            orderPaymentService.markPaid(orderId, pspOrderId);
-            return ResponseEntity.ok("ok");
+
+            OrderPaymentService.PaymentMarkResult result =
+                    orderPaymentService.markPaid(orderId, pspOrderId, paidAmountInCents, currency);
+            return switch (result) {
+                case MARKED_PAID -> ResponseEntity.ok("ok");
+                case ALREADY_PAID -> ResponseEntity.ok("already_paid");
+                case AMOUNT_MISMATCH -> ResponseEntity.ok("amount_mismatch");
+                case CURRENCY_MISMATCH -> ResponseEntity.ok("currency_mismatch");
+                case ORDER_CANCELLED -> ResponseEntity.ok("order_cancelled");
+            };
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {

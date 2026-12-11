@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -40,8 +41,11 @@ public class OrderService implements OrderPaymentService {
     private final ApplicationEventPublisher eventPublisher;
     private final OrderTrackingService trackingService;
 
-    // Maximum order total: 100,000 cents = $1,000 USD (reasonable limit)
-    private static final long MAX_ORDER_TOTAL_CENTS = 100_000L;
+    private static final String SUPPORTED_CURRENCY = "INR";
+
+    // Configurable order cap in paise (minor units); default 1,000,000 = Rs 10,000.
+    @Value("${app.orders.max-total-cents:1000000}")
+    private long maxOrderTotalCents = 1_000_000L;
 
     @Transactional
     public CreateOrderResponse createOrder(UUID restaurantId, UUID customerUserId, CreateOrderRequest request) {
@@ -83,7 +87,7 @@ public class OrderService implements OrderPaymentService {
             total += item.lineTotalInCents();
 
             // Check for order total overflow or excessive amount
-            if (total > MAX_ORDER_TOTAL_CENTS) {
+            if (total > maxOrderTotalCents) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Order total exceeds maximum allowed amount");
             }
@@ -125,7 +129,7 @@ public class OrderService implements OrderPaymentService {
 
     @Override
     @Transactional
-    public void markPaid(UUID orderId, String pspOrderId) {
+    public PaymentMarkResult markPaid(UUID orderId, String pspOrderId, Long paidAmountInCents, String currency) {
         Order order = null;
         if (orderId != null) {
             order = orderRepository.findById(orderId).orElse(null);
@@ -136,12 +140,27 @@ public class OrderService implements OrderPaymentService {
         if (order == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found for payment");
         }
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            log.warn("Ignoring payment webhook for already CANCELLED order {} (pspOrderId={}, paidAmount={})",
+                    order.getId(), pspOrderId, paidAmountInCents);
+            return PaymentMarkResult.ORDER_CANCELLED;
+        }
+        if (currency == null || !SUPPORTED_CURRENCY.equalsIgnoreCase(currency.trim())) {
+            log.warn("Rejecting payment webhook currency mismatch for order {}: expected={}, actual={}",
+                    order.getId(), SUPPORTED_CURRENCY, currency);
+            return PaymentMarkResult.CURRENCY_MISMATCH;
+        }
+        if (paidAmountInCents == null || !paidAmountInCents.equals(order.getTotalAmountInCents())) {
+            log.warn("Rejecting payment webhook amount mismatch for order {}: expected={}, actual={}",
+                    order.getId(), order.getTotalAmountInCents(), paidAmountInCents);
+            return PaymentMarkResult.AMOUNT_MISMATCH;
+        }
         if (pspOrderId != null && !pspOrderId.isBlank() && order.getPspOrderId() == null) {
             order.setPspOrderId(pspOrderId);
         }
         if (!order.markPaid()) {
             log.info("Ignoring duplicate payment for order {} in status {}", order.getId(), order.getStatus());
-            return;
+            return PaymentMarkResult.ALREADY_PAID;
         }
         orderRepository.save(order);
         eventPublisher.publishEvent(new OrderPlacedEvent(
@@ -155,6 +174,7 @@ public class OrderService implements OrderPaymentService {
                 OrderStatus.PAID,
                 "Payment confirmed. The restaurant can now accept your order."
         );
+        return PaymentMarkResult.MARKED_PAID;
     }
 }
 

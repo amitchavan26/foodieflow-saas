@@ -1,4 +1,4 @@
-import { getToken, setToken } from "@/lib/auth";
+import { getToken, removeToken, setToken } from "@/lib/auth";
 
 function getApiBaseUrlEnv() {
   const url = process.env.NEXT_PUBLIC_API_URL;
@@ -72,6 +72,17 @@ async function readError(response: Response, fallback: string) {
   return (errorData as { message?: string }).message || fallback;
 }
 
+function handleUnauthorized(): never {
+  removeToken();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("auth-change"));
+    if (!window.location.pathname.startsWith("/login")) {
+      window.location.replace("/login");
+    }
+  }
+  throw new Error("Unauthorized");
+}
+
 export async function fetchRestaurants(
   lat?: number,
   lng?: number,
@@ -110,7 +121,7 @@ export async function createOrder(
   );
 
   if (response.status === 401) {
-    throw new Error("Unauthorized");
+    handleUnauthorized();
   }
   if (!response.ok) {
     throw new Error(await readError(response, "Failed to create order"));
@@ -133,7 +144,7 @@ export async function fetchMyOrders(
   });
 
   if (response.status === 401) {
-    throw new Error("Unauthorized");
+    handleUnauthorized();
   }
   if (!response.ok) {
     throw new Error(await readError(response, "Failed to fetch orders"));
@@ -149,7 +160,7 @@ export async function fetchOrder(orderId: string): Promise<OrderHistory> {
   });
 
   if (response.status === 401) {
-    throw new Error("Unauthorized");
+    handleUnauthorized();
   }
   if (!response.ok) {
     throw new Error(await readError(response, "Failed to fetch order"));
@@ -162,6 +173,7 @@ export async function login(email: string, password: string) {
   const response = await fetch(`${API_BASE_URL}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify({ email, password }),
   });
 
