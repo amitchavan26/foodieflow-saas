@@ -10,13 +10,15 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
+  XCircle,
 } from "lucide-react";
-import { fetchOrder } from "@/lib/api";
+import { cancelMyOrder, fetchOrder, type OrderHistory } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 
 const STATUS_STEPS = [
   { status: "PENDING_PAYMENT", label: "Waiting for payment", icon: Clock },
   { status: "PAID", label: "Payment confirmed", icon: CheckCircle },
+  { status: "ACCEPTED", label: "Restaurant accepted", icon: CheckCircle },
   { status: "PREPARING", label: "Preparing your food", icon: ChefHat },
   { status: "READY", label: "Ready for pickup", icon: ChefHat },
   { status: "OUT_FOR_DELIVERY", label: "Out for delivery", icon: Bike },
@@ -46,9 +48,11 @@ function TrackOrderContent() {
   const router = useRouter();
   const orderId = params.id as string;
 
+  const [order, setOrder] = useState<OrderHistory | null>(null);
   const [currentStatus, setCurrentStatus] = useState("PENDING_PAYMENT");
   const [statusMessage, setStatusMessage] = useState("Loading order...");
   const [error, setError] = useState("");
+  const [cancelling, setCancelling] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [reconnectTick, setReconnectTick] = useState(0);
 
@@ -92,10 +96,17 @@ function TrackOrderContent() {
     const connect = async () => {
       if (cancelled) return;
       try {
-        const order = await fetchOrder(orderId);
+        const fetched = await fetchOrder(orderId);
         if (cancelled) return;
-        setCurrentStatus(order.status);
-        setStatusMessage("Waiting for live updates...");
+        setOrder(fetched);
+        setCurrentStatus(fetched.status);
+        setStatusMessage(
+          fetched.status === "CANCELLED"
+            ? fetched.rejectionReason
+              ? `Order cancelled: ${fetched.rejectionReason}`
+              : "This order was cancelled."
+            : "Waiting for live updates...",
+        );
         setError("");
         reconnectAttemptsRef.current = 0;
         setIsReconnecting(false);
@@ -137,7 +148,16 @@ function TrackOrderContent() {
             if (line.startsWith("data:")) {
               try {
                 const data = JSON.parse(line.slice(5).trim());
-                if (data.status) setCurrentStatus(data.status);
+                if (data.status) {
+                  setCurrentStatus(data.status);
+                  if (data.status === "CANCELLED") {
+                    void fetchOrder(orderId)
+                      .then((latest) => {
+                        if (!cancelled) setOrder(latest);
+                      })
+                      .catch(() => {});
+                  }
+                }
                 if (data.message) setStatusMessage(data.message);
                 reconnectAttemptsRef.current = 0;
               } catch {
@@ -166,12 +186,35 @@ function TrackOrderContent() {
   }, [orderId, router, reconnectTick]);
 
   const getStatusIndex = (status: string) => {
-    if (status === "PENDING_ACCEPTANCE" || status === "ACCEPTED") {
+    if (status === "PENDING_ACCEPTANCE") {
       return STATUS_STEPS.findIndex((s) => s.status === "PAID");
     }
     return STATUS_STEPS.findIndex((s) => s.status === status);
   };
   const currentIndex = getStatusIndex(currentStatus);
+  const isCancelled = currentStatus === "CANCELLED";
+  const isTerminal = isCancelled || currentStatus === "DELIVERED";
+  const canCancel =
+    currentStatus === "PENDING_PAYMENT" || currentStatus === "PAID";
+
+  const handleCancelOrder = async () => {
+    setError("");
+    setCancelling(true);
+    try {
+      const updated = await cancelMyOrder(orderId);
+      setOrder(updated);
+      setCurrentStatus(updated.status);
+      setStatusMessage(
+        updated.paidAt
+          ? "Order cancelled. Your refund has been initiated."
+          : "Order cancelled.",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel order");
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   return (
     <main className="min-h-screen bg-gray-50 p-6">
@@ -184,10 +227,24 @@ function TrackOrderContent() {
         </button>
 
         <div className="rounded-xl bg-white p-8 shadow-sm">
-          <h1 className="mb-2 text-2xl font-bold text-gray-900">
-            Order Tracking
-          </h1>
-          <p className="mb-8 text-sm text-gray-500">Order ID: {orderId}</p>
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="mb-2 text-2xl font-bold text-gray-900">
+                Order Tracking
+              </h1>
+              <p className="text-sm text-gray-500">Order ID: {orderId}</p>
+            </div>
+            {canCancel && (
+              <button
+                type="button"
+                onClick={handleCancelOrder}
+                disabled={cancelling}
+                className="rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+              >
+                {cancelling ? "Cancelling..." : "Cancel Order"}
+              </button>
+            )}
+          </div>
 
           {error && (
             <div className="mb-4 flex items-center rounded-md bg-red-50 p-4 text-red-700">
@@ -196,14 +253,33 @@ function TrackOrderContent() {
             </div>
           )}
 
-          <div className="space-y-8">
-            <div className="flex items-center gap-3 rounded-lg bg-orange-50 p-4 text-orange-800">
-              <Loader2
-                className={`h-5 w-5 ${currentIndex >= STATUS_STEPS.length - 1 ? "hidden" : "animate-spin"}`}
-              />
-              <span className="font-medium">{statusMessage}</span>
-              {isReconnecting && <RefreshCw className="h-4 w-4 animate-spin" />}
+          {isCancelled ? (
+            <div className="space-y-4 rounded-lg border border-red-200 bg-red-50 p-5 text-red-800">
+              <div className="flex items-center gap-2 font-semibold">
+                <XCircle className="h-5 w-5" />
+                <span>Order Cancelled</span>
+              </div>
+              <p className="text-sm">{statusMessage}</p>
+              {order?.rejectionReason && (
+                <p className="text-sm font-medium">
+                  Reason: {order.rejectionReason}
+                </p>
+              )}
+              {order?.paidAt && (
+                <p className="text-xs text-red-700">
+                  Your payment refund has been recorded and queued.
+                </p>
+              )}
             </div>
+          ) : (
+            <div className="space-y-8">
+              <div className="flex items-center gap-3 rounded-lg bg-orange-50 p-4 text-orange-800">
+                <Loader2
+                  className={`h-5 w-5 ${isTerminal || currentIndex >= STATUS_STEPS.length - 1 ? "hidden" : "animate-spin"}`}
+                />
+                <span className="font-medium">{statusMessage}</span>
+                {isReconnecting && <RefreshCw className="h-4 w-4 animate-spin" />}
+              </div>
 
             <div className="relative">
               {STATUS_STEPS.map((step, index) => {
@@ -247,6 +323,7 @@ function TrackOrderContent() {
               })}
             </div>
           </div>
+          )}
         </div>
       </div>
     </main>

@@ -291,6 +291,11 @@ export default function MyOrdersPage() {
                           <p className="mt-1 text-xs text-gray-400 font-mono">
                             Order #{order.id.substring(0, 8)}
                           </p>
+                          {order.rejectionReason && (
+                            <p className="mt-1 text-xs font-medium text-red-700">
+                              Reason: {order.rejectionReason}
+                            </p>
+                          )}
                           <button
                             onClick={() =>
                               router.push(`/orders/${order.id}/track`)

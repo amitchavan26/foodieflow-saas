@@ -43,6 +43,40 @@ export type OrderHistory = {
   deliveryAddress: string;
   createdAt: string;
   items: OrderHistoryItem[];
+  rejectionReason?: string | null;
+  paidAt?: string | null;
+  acceptedAt?: string | null;
+  preparingAt?: string | null;
+  readyAt?: string | null;
+  cancelledAt?: string | null;
+};
+
+export type OwnerOrder = {
+  id: string;
+  restaurantId: string;
+  status: string;
+  customerFirstName: string;
+  deliveryAddress: string;
+  totalAmountInCents: number;
+  rejectionReason: string | null;
+  createdAt: string;
+  paidAt: string | null;
+  acceptedAt: string | null;
+  preparingAt: string | null;
+  readyAt: string | null;
+  cancelledAt: string | null;
+  items: OrderHistoryItem[];
+};
+
+export type PaginatedOwnerOrdersResponse = {
+  content: OwnerOrder[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  first: boolean;
+  last: boolean;
+  empty: boolean;
 };
 
 export type PaginatedOrdersResponse = {
@@ -267,6 +301,88 @@ export async function fetchOrder(orderId: string): Promise<OrderHistory> {
     `/orders/${orderId}`,
     {},
     "Failed to fetch order",
+  );
+}
+
+export async function cancelMyOrder(
+  orderId: string,
+  reason?: string,
+): Promise<OrderHistory> {
+  return requestJson<OrderHistory>(
+    `/orders/${orderId}/cancel`,
+    {
+      method: "POST",
+      body: JSON.stringify(reason ? { reason } : {}),
+    },
+    "Failed to cancel order",
+  );
+}
+
+export async function fetchOwnerOrders(
+  restaurantId: string,
+  status?: string,
+  page: number = 0,
+  size: number = 20,
+): Promise<PaginatedOwnerOrdersResponse> {
+  const params = new URLSearchParams({
+    page: page.toString(),
+    size: size.toString(),
+  });
+  if (status && status.trim() !== "") {
+    params.set("status", status.trim());
+  }
+  return requestJson<PaginatedOwnerOrdersResponse>(
+    `/owner/restaurants/${restaurantId}/orders?${params.toString()}`,
+    {},
+    "Failed to load restaurant orders",
+  );
+}
+
+export async function acceptOwnerOrder(
+  restaurantId: string,
+  orderId: string,
+): Promise<OwnerOrder> {
+  return requestJson<OwnerOrder>(
+    `/owner/restaurants/${restaurantId}/orders/${orderId}/accept`,
+    { method: "POST" },
+    "Failed to accept order",
+  );
+}
+
+export async function rejectOwnerOrder(
+  restaurantId: string,
+  orderId: string,
+  reason: string,
+): Promise<OwnerOrder> {
+  return requestJson<OwnerOrder>(
+    `/owner/restaurants/${restaurantId}/orders/${orderId}/reject`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    },
+    "Failed to reject order",
+  );
+}
+
+export async function markOwnerOrderPreparing(
+  restaurantId: string,
+  orderId: string,
+): Promise<OwnerOrder> {
+  return requestJson<OwnerOrder>(
+    `/owner/restaurants/${restaurantId}/orders/${orderId}/preparing`,
+    { method: "POST" },
+    "Failed to mark order as preparing",
+  );
+}
+
+export async function markOwnerOrderReady(
+  restaurantId: string,
+  orderId: string,
+): Promise<OwnerOrder> {
+  return requestJson<OwnerOrder>(
+    `/owner/restaurants/${restaurantId}/orders/${orderId}/ready`,
+    { method: "POST" },
+    "Failed to mark order as ready",
   );
 }
 

@@ -16,12 +16,11 @@
 - **Geospatial restaurant discovery & storefront details** — PostGIS `ST_DWithin` nearby search (`GET /api/v1/restaurants?lat=&lng=&radiusMeters=`), public restaurant detail (`GET /api/v1/restaurants/{id}` with categories, hours, and available items), and available menu items (`GET /api/v1/restaurants/{id}/menu-items`), hiding `PENDING_APPROVAL`/`SUSPENDED`/paused/deleted restaurants (`404`).
 - **Restaurant onboarding & owner management** — `POST /api/v1/restaurants/onboard` (`CUSTOMER`, one restaurant per owner via `uq_restaurants_owner_active`), `GET /api/v1/restaurants/onboard/status`, `RestaurantOnboardingService.approveRestaurant`, and `/api/v1/owner/restaurants/**` (profile/hours/coordinates update, pause/resume, category & menu item CRUD with `RestaurantAccessService` `404` tenancy checks).
 - **Server-priced order creation & Razorpay checkout orders** — `POST /api/v1/restaurants/{id}/orders` (`CUSTOMER`-only) computes totals from catalog prices (capped by `app.orders.max-total-cents`, default `1000000` paise) and initializes a Razorpay order via env-configured API keys.
-- **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, verifies amount & `INR` currency, skips `CANCELLED` orders, and transitions `PENDING_PAYMENT` → `PAID`.
-- **Order-read tenancy & SSE tracking** — `GET /api/v1/orders/my-orders`, `GET /api/v1/orders/{id}`, and `GET /api/v1/orders/{id}/track` enforce customer ownership (`404` for other users) and stream SSE status updates + heartbeats (with an opt-in, deduplicated dev workflow simulator).
-- **Database schema migrations** — Flyway migrations `V1`–`V9` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
+- **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, verifies amount & `INR` currency, stores `psp_payment_id` and `paid_at`, initiates a refund if a valid payment arrives for an already-`CANCELLED` order, and transitions `PENDING_PAYMENT` → `PAID`.
+- **Order lifecycle, refunds & SSE tracking** — `GET /api/v1/orders/my-orders`, `GET /api/v1/orders/{id}`, `POST /api/v1/orders/{orderId}/cancel`, and `GET /api/v1/orders/{id}/track` for customers, plus `/api/v1/owner/restaurants/{restaurantId}/orders` (`list`, `accept`, `reject`, `preparing`, `ready`) for owners. Concurrency-safe conditional transitions emit cross-module events (`com.fooddelivery.common.event`) and `AFTER_COMMIT` SSE updates, while rejections/paid cancellations record `refunds` processed `AFTER_COMMIT` via `PaymentGateway.refund` with bounded retries. `PENDING_ACCEPTANCE` remains an unused legacy enum value.
+- **Database schema migrations** — Flyway migrations `V1`–`V10` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
 
 ### Planned
-- Order acceptance/rejection (`confirm`), kitchen prep transitions, and `READY` marking
 - Driver onboarding, assignment/dispatch, driver location pings, and delivery confirmation
 - Admin endpoints (including restaurant/driver approval endpoints) and platform operations console
 - Notification module (email / SMS / push) and transactional outbox
@@ -30,8 +29,8 @@
 - `RESTAURANT_OWNER` accounts cannot place orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
 - Opening hours (`restaurant_opening_hours`) are stored and exposed, and are not yet enforced when placing orders.
 - Admin approval HTTP endpoints arrive in Phase 5 (`RestaurantOnboardingService.approveRestaurant` exists as a service method in Phase 2).
-- The Razorpay webhook validates paid amount, currency (`INR`), and skips already-`CANCELLED` orders, but automatic refund initiation on cancelled/mismatched webhooks is deferred to Phase 3.
-- The order workflow simulator is a dev-only demo flag (`app.workflow-simulator.enabled`) that fakes the order lifecycle without payment.
+- Razorpay webhooks with mismatched paid amount or currency remain unpaid and are NOT auto-refunded (logged as warnings and recorded in `webhook_event_logs`).
+- Refunds triggered against simulated/fake Razorpay payment IDs (such as local E2E runs via `scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries instead of failing HTTP requests; a real `PROCESSED` Razorpay refund requires a live test-mode capture payment ID.
 - The `dev` profile activates `DevDataSeeder` (seeding known test accounts) and must never be used in production; production runs use `SPRING_PROFILES_ACTIVE=prod` (configured in `backend/Dockerfile`) with env-only secrets.
 - CSRF is disabled because mutating requests require an explicit `Authorization: Bearer` JWT (while the `HttpOnly; SameSite=Lax` cookie is accepted for `GET`/`HEAD` only, e.g. SSE); `app.cookie.secure` defaults to `false` for local HTTP and is `true` in `prod`.
 
@@ -77,7 +76,7 @@ Modular monolith — one deployable backend, organized by business domain.
 It keeps transactional boundaries simple while the domain packages (`user`, `restaurant`, `order`, `payment`) stay decoupled, so services can be extracted later without rewriting business logic.
 
 ### Architecture notes
-Enforced by `ModularMonolithArchitectureTest` (ArchUnit): feature modules cannot access other modules' `.domain..` or `.infrastructure..` packages directly, and core `common` packages (`persistence`, `exception`, `async`, `DataSeeder`, `SecurityConfig`, `JwtService`, `JwtAuthenticationFilter`, `RateLimitFilter`) have no feature-module dependencies. Known pre-existing exceptions in `common`:
+Enforced by `ModularMonolithArchitectureTest` (ArchUnit): feature modules cannot access other modules' `.domain..` or `.infrastructure..` packages directly, and core `common` packages (`persistence`, `exception`, `async`, `event`, `DataSeeder`, `SecurityConfig`, `JwtService`, `JwtAuthenticationFilter`, `RateLimitFilter`) have no feature-module dependencies. Cross-module domain events live in `com.fooddelivery.common.event` so downstream modules can subscribe without importing another module's `.domain` package. Known pre-existing exceptions in `common`:
 - `common.config.DevDataSeeder` imports `user` and `restaurant` to seed local dev fixtures.
 - `common.security.CurrentUserService` and `common.security.CustomUserDetailsService` import `user` (`UserRepository`, `UserStatus`).
 
@@ -122,6 +121,9 @@ foodieflow-saas/
 | POST | `/api/v1/auth/login` | Obtain a JWT |
 | GET | `/api/v1/restaurants?lat=&lng=&radiusMeters=` | Nearby restaurants |
 | POST | `/api/v1/restaurants/{id}/orders` | Create order + payment session |
+| POST | `/api/v1/orders/{id}/cancel` | Customer cancels own unpaid/paid order |
+| GET | `/api/v1/owner/restaurants/{id}/orders` | Owner paid order board |
+| POST | `/api/v1/owner/restaurants/{id}/orders/{orderId}/{accept\|reject\|preparing\|ready}` | Owner order lifecycle transitions |
 
 ## 💻 Running locally (Windows PowerShell)
 
@@ -158,4 +160,9 @@ foodieflow-saas/
    ```powershell
    Set-Location frontend
    npm run dev
+   ```
+
+5. Simulate a Razorpay payment webhook locally (with `$env:RAZORPAY_WEBHOOK_SECRET` set):
+   ```powershell
+   ./scripts/simulate-payment.ps1 -OrderId <order-uuid> -RazorpayOrderId <order_rzp_id> -AmountInCents <total-paise>
    ```

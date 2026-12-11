@@ -280,20 +280,28 @@ export default function OwnerDashboardPage() {
               )}
             </p>
           </div>
-          <Button
-            variant={restaurant.paused ? "primary" : "outline"}
-            onClick={handleTogglePause}
-          >
-            {restaurant.paused ? (
-              <>
-                <Play className="mr-2 h-4 w-4" /> Resume Storefront
-              </>
-            ) : (
-              <>
-                <Pause className="mr-2 h-4 w-4" /> Pause Storefront
-              </>
-            )}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/owner/orders"
+              className="inline-flex items-center rounded-md bg-orange-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-orange-700"
+            >
+              Live Orders Board
+            </Link>
+            <Button
+              variant={restaurant.paused ? "primary" : "outline"}
+              onClick={handleTogglePause}
+            >
+              {restaurant.paused ? (
+                <>
+                  <Play className="mr-2 h-4 w-4" /> Resume Storefront
+                </>
+              ) : (
+                <>
+                  <Pause className="mr-2 h-4 w-4" /> Pause Storefront
+                </>
+              )}
+            </Button>
+          </div>
         </header>
 
         {error && (

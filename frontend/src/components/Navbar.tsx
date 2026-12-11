@@ -83,13 +83,22 @@ export default function Navbar() {
           ) : isLoggedIn ? (
             <>
               {activeUser?.role === "RESTAURANT_OWNER" ? (
-                <Link
-                  href="/owner"
-                  className="flex items-center gap-2 rounded-md bg-orange-50 px-3 py-2 font-medium text-orange-700 hover:bg-orange-100"
-                >
-                  <Store className="h-4 w-4" />
-                  Owner Dashboard
-                </Link>
+                <>
+                  <Link
+                    href="/owner/orders"
+                    className="flex items-center gap-2 rounded-md bg-orange-600 px-3 py-2 font-medium text-white hover:bg-orange-700"
+                  >
+                    <Package className="h-4 w-4" />
+                    Order Board
+                  </Link>
+                  <Link
+                    href="/owner"
+                    className="flex items-center gap-2 rounded-md bg-orange-50 px-3 py-2 font-medium text-orange-700 hover:bg-orange-100"
+                  >
+                    <Store className="h-4 w-4" />
+                    Owner Dashboard
+                  </Link>
+                </>
               ) : (
                 <>
                   <Link
