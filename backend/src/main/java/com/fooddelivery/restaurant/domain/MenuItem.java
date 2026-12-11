@@ -44,6 +44,47 @@ public class MenuItem extends BaseAuditedEntity {
     protected MenuItem() {
     }
 
+    public MenuItem(
+            UUID restaurantId,
+            UUID categoryId,
+            String name,
+            String description,
+            long priceInCents,
+            boolean available
+    ) {
+        this.restaurantId = restaurantId;
+        this.categoryId = categoryId;
+        this.name = name;
+        this.description = description;
+        this.priceInCents = priceInCents;
+        this.available = available;
+    }
+
+    public void setCategoryId(UUID categoryId) {
+        this.categoryId = categoryId;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public void setPriceInCents(long priceInCents) {
+        this.priceInCents = priceInCents;
+    }
+
+    public void setAvailable(boolean available) {
+        this.available = available;
+    }
+
+    public void markDeleted(Instant deletedAt) {
+        this.deletedAt = deletedAt;
+        this.available = false;
+    }
+
     public UUID getRestaurantId() {
         return restaurantId;
     }

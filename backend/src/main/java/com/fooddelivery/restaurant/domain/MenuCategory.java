@@ -31,6 +31,12 @@ public class MenuCategory extends BaseAuditedEntity {
     protected MenuCategory() {
     }
 
+    public MenuCategory(UUID restaurantId, String name, int sortOrder) {
+        this.restaurantId = restaurantId;
+        this.name = name;
+        this.sortOrder = sortOrder;
+    }
+
     public UUID getRestaurantId() {
         return restaurantId;
     }
@@ -41,5 +47,10 @@ public class MenuCategory extends BaseAuditedEntity {
 
     public int getSortOrder() {
         return sortOrder;
+    }
+
+    public void update(String name, int sortOrder) {
+        this.name = name;
+        this.sortOrder = sortOrder;
     }
 }

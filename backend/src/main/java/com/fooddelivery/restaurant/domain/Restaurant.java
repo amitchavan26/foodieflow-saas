@@ -4,7 +4,10 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.PrecisionModel;
 
 import com.fooddelivery.common.persistence.BaseAuditedEntity;
 
@@ -40,6 +43,9 @@ public class Restaurant extends BaseAuditedEntity {
     @Column(columnDefinition = "TEXT")
     private String description;
 
+    @Column(length = 100)
+    private String cuisine;
+
     @Column(nullable = false, length = 20)
     private String phone;
 
@@ -67,6 +73,19 @@ public class Restaurant extends BaseAuditedEntity {
 
     @Column(name = "deleted_at")
     private Instant deletedAt;
+
+    private static final GeometryFactory GEOMETRY_FACTORY = new GeometryFactory(new PrecisionModel(), 4326);
+
+    /** Updates latitude/longitude and synchronizes the PostGIS SRID 4326 point (lng, lat). */
+    public void updateCoordinates(BigDecimal latitude, BigDecimal longitude) {
+        this.latitude = latitude;
+        this.longitude = longitude;
+        if (latitude != null && longitude != null) {
+            this.location = GEOMETRY_FACTORY.createPoint(
+                    new Coordinate(longitude.doubleValue(), latitude.doubleValue())
+            );
+        }
+    }
 
 
     public String getName() {

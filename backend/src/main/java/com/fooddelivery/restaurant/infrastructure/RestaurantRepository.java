@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.fooddelivery.restaurant.domain.Restaurant;
+import com.fooddelivery.restaurant.domain.RestaurantStatus;
 
 @Repository
 public interface RestaurantRepository extends JpaRepository<Restaurant, UUID> {
@@ -30,5 +31,17 @@ public interface RestaurantRepository extends JpaRepository<Restaurant, UUID> {
     );
 
     Optional<Restaurant> findBySlug(String slug);
+
+    boolean existsBySlug(String slug);
+
+    boolean existsByOwnerUserIdAndDeletedAtIsNull(UUID ownerUserId);
+
+    Optional<Restaurant> findByOwnerUserIdAndDeletedAtIsNull(UUID ownerUserId);
+
+    Optional<Restaurant> findByIdAndOwnerUserIdAndDeletedAtIsNull(UUID id, UUID ownerUserId);
+
+    Optional<Restaurant> findByIdAndStatusAndPausedFalseAndDeletedAtIsNull(UUID id, RestaurantStatus status);
+
+    List<Restaurant> findByStatusAndPausedFalseAndDeletedAtIsNull(RestaurantStatus status);
 }
 

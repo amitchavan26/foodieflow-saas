@@ -14,9 +14,13 @@ public interface MenuCatalogQuery {
 
     List<CatalogItem> findItems(UUID restaurantId, Collection<UUID> menuItemIds);
 
-    record OrderableRestaurant(UUID id, UUID ownerUserId, RestaurantStatus status, boolean paused) {
+    record OrderableRestaurant(UUID id, UUID ownerUserId, RestaurantStatus status, boolean paused, boolean deleted) {
+        public OrderableRestaurant(UUID id, UUID ownerUserId, RestaurantStatus status, boolean paused) {
+            this(id, ownerUserId, status, paused, false);
+        }
+
         public boolean canAcceptOrders() {
-            return status == RestaurantStatus.ACTIVE && !paused;
+            return status == RestaurantStatus.ACTIVE && !paused && !deleted;
         }
     }
 

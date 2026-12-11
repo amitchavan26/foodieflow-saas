@@ -26,7 +26,8 @@ public class MenuCatalogQueryService implements MenuCatalogQuery {
                         restaurant.getId(),
                         restaurant.getOwnerUserId(),
                         restaurant.getStatus(),
-                        restaurant.isPaused()
+                        restaurant.isPaused(),
+                        restaurant.getDeletedAt() != null
                 ));
     }
 
