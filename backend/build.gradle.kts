@@ -62,6 +62,8 @@ tasks.withType<Test> {
     environment("SPRING_DATASOURCE_URL", "jdbc:postgresql://localhost:5432/fooddelivery_test")
     environment("JWT_SECRET", "test-only-not-a-real-jwt-secret-0123456789abcdef")
     environment("RAZORPAY_WEBHOOK_SECRET", "test-only-not-a-real-webhook-secret")
+    environment("RAZORPAY_KEY_ID", "test-only-not-a-real-razorpay-key-id")
+    environment("RAZORPAY_KEY_SECRET", "test-only-not-a-real-razorpay-key-secret")
 }
 
 // Force the JVM to use UTC to prevent Postgres "Asia/Calcutta" timezone errors

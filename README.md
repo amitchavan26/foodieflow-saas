@@ -94,3 +94,39 @@ foodieflow-saas/
 | POST | `/api/v1/auth/login` | Obtain a JWT |
 | GET | `/api/v1/restaurants?lat=&lng=&radiusMeters=` | Nearby restaurants |
 | POST | `/api/v1/restaurants/{id}/orders` | Create order + payment session |
+
+## 💻 Running locally (Windows PowerShell)
+
+> **Warning:** The default Spring profile in `application.yaml` is `dev`, which activates `DevDataSeeder` and seeds known test accounts. Never deploy with the default `dev` profile—before any deployment, set `SPRING_PROFILES_ACTIVE` (e.g. `prod`) and provide real secrets via environment variables.
+
+1. Ensure PostgreSQL + PostGIS (`foodieflow-db`) is running and create the local databases:
+   ```powershell
+   docker exec foodieflow-db psql -U postgres -c "CREATE DATABASE fooddelivery;"
+   docker exec foodieflow-db psql -U postgres -c "CREATE DATABASE fooddelivery_test;"
+   ```
+
+2. Copy `backend/application-dev.yaml.example` to `backend/src/main/resources/application-dev.yaml` (gitignored) and fill in local values, or export the required environment variables in PowerShell:
+   ```powershell
+   $env:SPRING_DATASOURCE_URL = "jdbc:postgresql://localhost:5432/fooddelivery"
+   $env:SPRING_JPA_HIBERNATE_DDL_AUTO = "validate"
+   $env:JWT_SECRET = "<local-256-bit-secret>"
+   $env:RAZORPAY_KEY_ID = "<razorpay-test-key-id>"
+   $env:RAZORPAY_KEY_SECRET = "<razorpay-test-key-secret>"
+   $env:RAZORPAY_WEBHOOK_SECRET = "<razorpay-webhook-secret>"
+   ```
+
+3. Run backend tests (tests require only the `foodieflow-db` container and the `fooddelivery_test` database; the Gradle `test` task already sets `SPRING_DATASOURCE_URL` and fake test-only secrets):
+   ```powershell
+   Set-Location backend
+   ./gradlew clean test
+   ```
+
+4. Start the backend and frontend:
+   ```powershell
+   Set-Location backend
+   ./gradlew bootRun
+   ```
+   ```powershell
+   Set-Location frontend
+   npm run dev
+   ```

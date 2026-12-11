@@ -1,0 +1,29 @@
+# Local development template — copy to src/main/resources/application-dev.yaml (gitignored) and fill in values.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/fooddelivery
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: true
+
+app:
+  jwt:
+    # Generate with: openssl rand -base64 32
+    secret: ${JWT_SECRET}
+    expiration: 86400000
+  cors:
+    allowed-origin-patterns: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
+  workflow-simulator:
+    # Local-demo-only flag that fakes the order lifecycle without payment; must never be enabled outside local dev.
+    enabled: true
+
+razorpay:
+  key-id: ${RAZORPAY_KEY_ID}
+  key-secret: ${RAZORPAY_KEY_SECRET}
+  webhook-secret: ${RAZORPAY_WEBHOOK_SECRET}
+
+server:
+  port: 8081
