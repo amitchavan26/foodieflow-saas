@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import com.fooddelivery.order.infrastructure.OrderRepository;
@@ -35,6 +36,7 @@ class RestaurantOnboardingAtomicityIntegrationTest {
     @Autowired private RestaurantOpeningHourRepository openingHourRepository;
     @Autowired private OrderRepository orderRepository;
     @Autowired private UserRepository userRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
 
     @MockitoSpyBean
     private UserAccountPort userAccountPort;
@@ -49,6 +51,7 @@ class RestaurantOnboardingAtomicityIntegrationTest {
         menuItemRepository.deleteAll();
         menuCategoryRepository.deleteAll();
         restaurantRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM notification_outbox");
         userRepository.deleteAll();
 
         User applicant = new User();

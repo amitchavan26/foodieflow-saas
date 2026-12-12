@@ -25,4 +25,13 @@ public class OrderPaymentLookupService implements OrderPaymentLookupPort {
         }
         return orderRepository.findById(orderId).map(Order::getPspPaymentId);
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<UUID> findCustomerUserId(UUID orderId) {
+        if (orderId == null) {
+            return Optional.empty();
+        }
+        return orderRepository.findById(orderId).map(Order::getCustomerUserId);
+    }
 }

@@ -38,6 +38,22 @@ public class UserAccountService implements UserAccountPort {
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<UserNotificationContact> findNotificationContact(UUID userId) {
+        if (userId == null) {
+            return Optional.empty();
+        }
+        return userRepository.findById(userId)
+                .filter(u -> u.getDeletedAt() == null)
+                .map(u -> new UserNotificationContact(
+                        u.getId(),
+                        extractFirstName(u.getFullName()),
+                        u.getEmail(),
+                        u.getPhone()
+                ));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Map<UUID, String> findFirstNamesByIds(Collection<UUID> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();

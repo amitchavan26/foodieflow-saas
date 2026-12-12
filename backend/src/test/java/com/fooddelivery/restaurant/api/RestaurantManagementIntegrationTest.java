@@ -73,6 +73,7 @@ class RestaurantManagementIntegrationTest {
         menuItemRepository.deleteAll();
         menuCategoryRepository.deleteAll();
         restaurantRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM notification_outbox");
         userRepository.deleteAll();
 
         customerA = createUser("cust-a@test.com", "Customer A", "7000000001", User.UserRole.CUSTOMER);

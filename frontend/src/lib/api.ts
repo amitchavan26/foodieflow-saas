@@ -1108,3 +1108,53 @@ export async function fetchAdminAuditLogs(filters?: {
     "Failed to load audit logs",
   );
 }
+
+export type NotificationItem = {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  createdAt: string;
+  read: boolean;
+};
+
+export async function fetchNotifications(
+  unreadOnly: boolean = false,
+  page: number = 0,
+  size: number = 20,
+): Promise<PaginatedResult<NotificationItem>> {
+  const params = new URLSearchParams({
+    unreadOnly: String(unreadOnly),
+    page: String(page),
+    size: String(size),
+  });
+  return requestJson<PaginatedResult<NotificationItem>>(
+    `/notifications?${params.toString()}`,
+    {},
+    "Failed to load notifications",
+  );
+}
+
+export async function fetchUnreadNotificationCount(): Promise<{ count: number }> {
+  return requestJson<{ count: number }>(
+    "/notifications/unread-count",
+    {},
+    "Failed to load unread notification count",
+  );
+}
+
+export async function markNotificationRead(id: string): Promise<NotificationItem> {
+  return requestJson<NotificationItem>(
+    `/notifications/${id}/read`,
+    { method: "POST" },
+    "Failed to mark notification as read",
+  );
+}
+
+export async function markAllNotificationsRead(): Promise<{ updated: number }> {
+  return requestJson<{ updated: number }>(
+    "/notifications/read-all",
+    { method: "POST" },
+    "Failed to mark all notifications as read",
+  );
+}

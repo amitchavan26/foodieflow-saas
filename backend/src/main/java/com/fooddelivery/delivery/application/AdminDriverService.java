@@ -1,10 +1,12 @@
 package com.fooddelivery.delivery.application;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -13,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.fooddelivery.common.audit.AdminAuditService;
+import com.fooddelivery.common.event.DriverSuspendedEvent;
 import com.fooddelivery.delivery.api.dto.AdminDriverResponse;
 import com.fooddelivery.delivery.domain.DeliveryPartner;
 import com.fooddelivery.delivery.domain.DeliveryPartnerStatus;
@@ -29,6 +32,7 @@ public class AdminDriverService {
     private final DriverOnboardingService onboardingService;
     private final UserAccountPort userAccountPort;
     private final AdminAuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public Page<AdminDriverResponse> listDrivers(DeliveryPartnerStatus status, Pageable pageable) {
@@ -77,6 +81,7 @@ public class AdminDriverService {
         partner.setAvailableSince(null);
         DeliveryPartner saved = deliveryPartnerRepository.save(partner);
         auditService.record(actorUserId, "DRIVER_SUSPEND", "DRIVER", driverId, reason);
+        eventPublisher.publishEvent(new DriverSuspendedEvent(saved.getId(), saved.getUserId(), reason, Instant.now()));
 
         String warning = wasBusy
                 ? "Driver was BUSY on an active delivery; order was not automatically modified. Use admin order actions if intervention is needed."

@@ -53,6 +53,7 @@ class AdminBootstrapTest {
         jdbcTemplate.update("DELETE FROM menu_categories");
         jdbcTemplate.update("DELETE FROM restaurant_opening_hours");
         restaurantRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM notification_outbox");
         userRepository.deleteAll();
     }
 

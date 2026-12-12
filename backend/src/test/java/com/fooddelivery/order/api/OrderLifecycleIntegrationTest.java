@@ -95,6 +95,7 @@ class OrderLifecycleIntegrationTest {
         jdbcTemplate.update("DELETE FROM menu_categories");
         jdbcTemplate.update("DELETE FROM restaurant_opening_hours");
         restaurantRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM notification_outbox");
         userRepository.deleteAll();
 
         User ownerA = saveUser("lc-ownerA@test.com", "Alice Owner", "9200000001", User.UserRole.RESTAURANT_OWNER);

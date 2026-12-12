@@ -1,12 +1,16 @@
 package com.fooddelivery.delivery.application;
 
+import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+
+import com.fooddelivery.common.event.DriverApprovedEvent;
 
 import com.fooddelivery.delivery.api.dto.DriverProfileResponse;
 import com.fooddelivery.delivery.api.dto.OnboardDriverRequest;
@@ -23,6 +27,7 @@ public class DriverOnboardingService {
 
     private final DeliveryPartnerRepository deliveryPartnerRepository;
     private final UserAccountPort userAccountPort;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public DriverProfileResponse apply(UUID customerUserId, OnboardDriverRequest request) {
@@ -74,6 +79,7 @@ public class DriverOnboardingService {
         partner.setStatus(DeliveryPartnerStatus.OFFLINE);
         DeliveryPartner saved = deliveryPartnerRepository.save(partner);
         userAccountPort.promoteToDriver(saved.getUserId());
+        eventPublisher.publishEvent(new DriverApprovedEvent(saved.getId(), saved.getUserId(), Instant.now()));
         return DriverProfileResponse.fromEntity(saved);
     }
 }

@@ -9,6 +9,8 @@ public interface UserAccountPort {
 
     Optional<UserSummary> findById(UUID userId);
 
+    Optional<UserNotificationContact> findNotificationContact(UUID userId);
+
     Map<UUID, String> findFirstNamesByIds(Collection<UUID> userIds);
 
     void promoteToRestaurantOwner(UUID userId);
@@ -16,5 +18,8 @@ public interface UserAccountPort {
     void promoteToDriver(UUID userId);
 
     record UserSummary(UUID id, String email, String fullName, String role, String status) {
+    }
+
+    record UserNotificationContact(UUID id, String firstName, String email, String phone) {
     }
 }

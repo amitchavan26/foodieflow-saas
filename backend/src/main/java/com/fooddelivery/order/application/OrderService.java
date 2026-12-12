@@ -23,6 +23,7 @@ import com.fooddelivery.common.audit.AdminAuditService;
 import com.fooddelivery.common.event.OrderAcceptedEvent;
 import com.fooddelivery.common.event.OrderCancelledEvent;
 import com.fooddelivery.common.event.OrderDriverReleasedEvent;
+import com.fooddelivery.common.event.OrderPaidEvent;
 import com.fooddelivery.common.event.OrderPreparingEvent;
 import com.fooddelivery.common.event.OrderReadyEvent;
 import com.fooddelivery.common.event.OrderRejectedEvent;
@@ -379,7 +380,9 @@ public class OrderService implements OrderPaymentService {
                 saved.getTotalAmountInCents(),
                 saved.getPspPaymentId(),
                 reason,
-                now
+                now,
+                true,
+                null
         ));
         return OrderResponse.fromEntity(saved);
     }
@@ -442,6 +445,13 @@ public class OrderService implements OrderPaymentService {
                 order.getRestaurantId(),
                 order.getCustomerUserId(),
                 order.getTotalAmountInCents()
+        ));
+        eventPublisher.publishEvent(new OrderPaidEvent(
+                order.getId(),
+                order.getRestaurantId(),
+                order.getCustomerUserId(),
+                order.getTotalAmountInCents(),
+                now
         ));
         return PaymentMarkResult.MARKED_PAID;
     }
@@ -567,7 +577,9 @@ public class OrderService implements OrderPaymentService {
                 saved.getTotalAmountInCents(),
                 saved.getPspPaymentId(),
                 reason,
-                now
+                now,
+                false,
+                saved.getDeliveryPartnerId()
         ));
 
         return getAdminOrder(saved.getId());

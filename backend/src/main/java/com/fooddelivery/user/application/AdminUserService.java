@@ -1,7 +1,9 @@
 package com.fooddelivery.user.application;
 
+import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -10,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.fooddelivery.common.audit.AdminAuditService;
+import com.fooddelivery.common.event.UserSuspendedEvent;
 import com.fooddelivery.common.persistence.AdminQueryUtils;
 import com.fooddelivery.user.api.dto.AdminUserResponse;
 import com.fooddelivery.user.domain.User;
@@ -24,6 +27,7 @@ public class AdminUserService {
 
     private final UserRepository userRepository;
     private final AdminAuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public Page<AdminUserResponse> listUsers(User.UserRole role, UserStatus status, String q, Pageable pageable) {
@@ -43,6 +47,7 @@ public class AdminUserService {
         target.setStatus(UserStatus.SUSPENDED);
         User saved = userRepository.save(target);
         auditService.record(actorUserId, "USER_SUSPEND", "USER", targetUserId, reason);
+        eventPublisher.publishEvent(new UserSuspendedEvent(saved.getId(), reason, Instant.now()));
         return AdminUserResponse.fromEntity(saved);
     }
 

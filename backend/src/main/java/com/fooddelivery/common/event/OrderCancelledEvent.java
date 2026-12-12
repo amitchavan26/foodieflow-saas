@@ -11,6 +11,21 @@ public record OrderCancelledEvent(
         long amountInCents,
         String pspPaymentId,
         String reason,
-        Instant occurredAt
+        Instant occurredAt,
+        boolean cancelledByCustomer,
+        UUID previousDriverUserId
 ) {
+    public OrderCancelledEvent(
+            UUID orderId,
+            UUID restaurantId,
+            UUID customerUserId,
+            boolean refundRequired,
+            long amountInCents,
+            String pspPaymentId,
+            String reason,
+            Instant occurredAt
+    ) {
+        this(orderId, restaurantId, customerUserId, refundRequired, amountInCents,
+                pspPaymentId, reason, occurredAt, false, null);
+    }
 }

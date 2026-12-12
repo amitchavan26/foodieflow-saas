@@ -1,14 +1,18 @@
 package com.fooddelivery.restaurant.application;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+
+import com.fooddelivery.common.event.RestaurantApprovedEvent;
 
 import com.fooddelivery.restaurant.api.dto.OnboardRestaurantRequest;
 import com.fooddelivery.restaurant.api.dto.OpeningHourDto;
@@ -27,6 +31,7 @@ public class RestaurantOnboardingService {
     private final RestaurantRepository restaurantRepository;
     private final OpeningHoursService openingHoursService;
     private final UserAccountPort userAccountPort;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public OwnerRestaurantResponse apply(UUID customerUserId, OnboardRestaurantRequest request) {
@@ -94,6 +99,8 @@ public class RestaurantOnboardingService {
         restaurant.setStatus(RestaurantStatus.ACTIVE);
         Restaurant saved = restaurantRepository.save(restaurant);
         userAccountPort.promoteToRestaurantOwner(saved.getOwnerUserId());
+        eventPublisher.publishEvent(new RestaurantApprovedEvent(
+                saved.getId(), saved.getOwnerUserId(), saved.getName(), Instant.now()));
         List<OpeningHourDto> hours = openingHoursService.listForRestaurant(saved.getId());
         return OwnerRestaurantResponse.fromEntity(saved, hours);
     }

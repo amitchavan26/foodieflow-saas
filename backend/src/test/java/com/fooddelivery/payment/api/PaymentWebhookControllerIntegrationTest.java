@@ -67,6 +67,7 @@ class PaymentWebhookControllerIntegrationTest {
         orderRepository.deleteAll();
         jdbcTemplate.update("DELETE FROM menu_items");
         restaurantRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM notification_outbox");
         userRepository.deleteAll();
 
         User owner = new User();

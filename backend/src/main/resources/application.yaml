@@ -34,6 +34,17 @@ app:
     retry-batch-size: ${DISPATCH_RETRY_BATCH_SIZE:20}
   scheduling:
     enabled: ${APP_SCHEDULING_ENABLED:true}
+  notifications:
+    max-attempts: ${NOTIFICATION_MAX_ATTEMPTS:5}
+    base-backoff-seconds: ${NOTIFICATION_BASE_BACKOFF_SECONDS:30}
+    batch-size: ${NOTIFICATION_BATCH_SIZE:50}
+    process-delay-ms: ${NOTIFICATION_PROCESS_DELAY_MS:30000}
+    retention-days: ${NOTIFICATION_RETENTION_DAYS:30}
+    max-in-app-age-days: ${NOTIFICATION_MAX_IN_APP_AGE_DAYS:90}
+    email:
+      provider: ${NOTIFICATION_EMAIL_PROVIDER:log}
+    sms:
+      provider: ${NOTIFICATION_SMS_PROVIDER:log}
   admin-bootstrap:
     email: ${APP_ADMIN_BOOTSTRAP_EMAIL:}
     password: ${APP_ADMIN_BOOTSTRAP_PASSWORD:}

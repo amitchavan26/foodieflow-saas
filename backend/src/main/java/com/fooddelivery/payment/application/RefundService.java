@@ -1,9 +1,11 @@
 package com.fooddelivery.payment.application;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -11,6 +13,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.fooddelivery.common.event.RefundFailedEvent;
+import com.fooddelivery.common.event.RefundProcessedEvent;
 import com.fooddelivery.order.application.OrderPaymentLookupPort;
 import com.fooddelivery.payment.domain.Refund;
 import com.fooddelivery.payment.domain.RefundStatus;
@@ -28,6 +32,7 @@ public class RefundService implements RefundPort {
     private final PaymentGateway paymentGateway;
     private final OrderPaymentLookupPort orderPaymentLookupPort;
     private final PlatformTransactionManager transactionManager;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Value("${app.refunds.max-attempts:5}")
     private int maxAttempts = 5;
@@ -101,6 +106,7 @@ public class RefundService implements RefundPort {
             refund.setFailureReason("Missing PSP payment id");
             refundRepository.save(refund);
             log.warn("Refund for order {} marked FAILED: missing PSP payment id", orderId);
+            publishRefundFailed(orderId, refund.getAmountInCents(), refund.getFailureReason());
             return;
         }
 
@@ -111,6 +117,10 @@ public class RefundService implements RefundPort {
             refund.setFailureReason(null);
             refundRepository.save(refund);
             log.info("Refund PROCESSED for order {}: pspRefundId={}", orderId, result.pspRefundId());
+            UUID customerId = orderPaymentLookupPort.findCustomerUserId(orderId).orElse(null);
+            if (customerId != null) {
+                eventPublisher.publishEvent(new RefundProcessedEvent(orderId, customerId, refund.getAmountInCents(), Instant.now()));
+            }
         } catch (Exception ex) {
             refund.setStatus(RefundStatus.FAILED);
             String msg = ex.getMessage() != null && !ex.getMessage().isBlank()
@@ -120,6 +130,14 @@ public class RefundService implements RefundPort {
             refundRepository.save(refund);
             log.warn("Refund FAILED for order {} (attempt {}/{}): {}",
                     orderId, refund.getAttempts(), maxAttempts, refund.getFailureReason());
+            publishRefundFailed(orderId, refund.getAmountInCents(), refund.getFailureReason());
+        }
+    }
+
+    private void publishRefundFailed(UUID orderId, long amountInCents, String failureReason) {
+        UUID customerId = orderPaymentLookupPort.findCustomerUserId(orderId).orElse(null);
+        if (customerId != null) {
+            eventPublisher.publishEvent(new RefundFailedEvent(orderId, customerId, amountInCents, failureReason, Instant.now()));
         }
     }
 

@@ -6,4 +6,6 @@ import java.util.UUID;
 public interface OrderPaymentLookupPort {
 
     Optional<String> findPspPaymentId(UUID orderId);
+
+    Optional<UUID> findCustomerUserId(UUID orderId);
 }

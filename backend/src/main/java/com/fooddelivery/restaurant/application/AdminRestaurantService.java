@@ -1,7 +1,9 @@
 package com.fooddelivery.restaurant.application;
 
+import java.time.Instant;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -10,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.fooddelivery.common.audit.AdminAuditService;
+import com.fooddelivery.common.event.RestaurantRejectedEvent;
+import com.fooddelivery.common.event.RestaurantSuspendedEvent;
 import com.fooddelivery.common.persistence.AdminQueryUtils;
 import com.fooddelivery.restaurant.api.dto.AdminRestaurantResponse;
 import com.fooddelivery.restaurant.domain.Restaurant;
@@ -25,6 +29,7 @@ public class AdminRestaurantService {
     private final RestaurantRepository restaurantRepository;
     private final RestaurantOnboardingService onboardingService;
     private final AdminAuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public Page<AdminRestaurantResponse> listRestaurants(RestaurantStatus status, String q, Pageable pageable) {
@@ -55,6 +60,8 @@ public class AdminRestaurantService {
         restaurant.setRejectionReason(reason);
         Restaurant saved = restaurantRepository.save(restaurant);
         auditService.record(actorUserId, "RESTAURANT_REJECT", "RESTAURANT", restaurantId, reason);
+        eventPublisher.publishEvent(new RestaurantRejectedEvent(
+                saved.getId(), saved.getOwnerUserId(), saved.getName(), reason, Instant.now()));
         return AdminRestaurantResponse.fromEntity(saved);
     }
 
@@ -72,6 +79,8 @@ public class AdminRestaurantService {
         restaurant.setSuspensionReason(reason);
         Restaurant saved = restaurantRepository.save(restaurant);
         auditService.record(actorUserId, "RESTAURANT_SUSPEND", "RESTAURANT", restaurantId, reason);
+        eventPublisher.publishEvent(new RestaurantSuspendedEvent(
+                saved.getId(), saved.getOwnerUserId(), saved.getName(), reason, Instant.now()));
         return AdminRestaurantResponse.fromEntity(saved);
     }
 
