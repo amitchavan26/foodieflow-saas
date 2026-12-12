@@ -19,22 +19,22 @@
 - **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, verifies amount & `INR` currency, stores `psp_payment_id` and `paid_at`, initiates a refund if a valid payment arrives for an already-`CANCELLED` order, and transitions `PENDING_PAYMENT` → `PAID`.
 - **Order lifecycle, refunds & SSE tracking** — `GET /api/v1/orders/my-orders`, `GET /api/v1/orders/{id}`, `POST /api/v1/orders/{orderId}/cancel`, and `GET /api/v1/orders/{id}/track` for customers, plus `/api/v1/owner/restaurants/{restaurantId}/orders` (`list`, `accept`, `reject`, `preparing`, `ready`) for owners. Concurrency-safe conditional transitions emit cross-module events (`com.fooddelivery.common.event`) and `AFTER_COMMIT` SSE updates, while rejections/paid cancellations record `refunds` processed `AFTER_COMMIT` via `PaymentGateway.refund` with bounded retries. `PENDING_ACCEPTANCE` remains an unused legacy enum value.
 - **Driver onboarding, PostGIS dispatch & delivery tracking** — `POST /api/v1/driver/onboard` (`CUSTOMER`-only, `PENDING_APPROVAL`), `GET /api/v1/driver/onboard/status`, `DriverOnboardingService.approveDriver` (promotes role via `UserAccountPort`), and `ROLE_DRIVER` endpoints (`/api/v1/driver/profile`, `PATCH /availability`, `POST /location`, `GET /orders`, `POST /orders/{orderId}/{pickup,deliver}`). On `OrderReadyEvent` (`AFTER_COMMIT`), PostGIS `ST_DWithin`/`ST_Distance` with `FOR UPDATE SKIP LOCKED` assigns the nearest `ONLINE` driver (fresh location within `app.dispatch.location-max-age-seconds=300` and within `app.dispatch.max-distance-meters=15000`; deterministic tie-break: `available_since ASC`, then `id ASC`), with scheduled retries and immediate dispatch when drivers go `ONLINE` or ping location. `GET /api/v1/orders/{orderId}/delivery` exposes driver first name, vehicle type, delivery status, and coarse location (3 decimals) only while `OUT_FOR_DELIVERY`.
-- **Database schema migrations** — Flyway migrations `V1`–`V11` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
+- **Admin endpoints & operations console** — `ROLE_ADMIN`-protected `/api/v1/admin/**` APIs and `/admin` console for restaurant approval/rejection (`REJECTED` keeps `rejection_reason` visible and allows reapplying)/suspension/reinstatement, driver approval/suspension/reinstatement (preserving active deliveries unless admin intervenes), user search/suspend/activate (protecting admins and self), order monitoring (`force-cancel` with paid-order refund + driver release, `release-driver` on assigned `READY` orders to re-dispatch), platform metrics (GMV in paise defined as `SUM(total_amount_in_cents)` where `paid_at IS NOT NULL AND status <> 'CANCELLED'`), and append-only `admin_audit_logs` written atomically with every mutation. Production bootstrap runs via `APP_ADMIN_BOOTSTRAP_EMAIL` and `APP_ADMIN_BOOTSTRAP_PASSWORD` (`>= 12` chars, create-if-absent only).
+- **Database schema migrations** — Flyway migrations `V1`–`V12` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
 
 ### Planned
-- Admin endpoints (including restaurant/driver approval endpoints and force-reassign actions) and platform operations console
 - Notification module (email / SMS / push) and transactional outbox
 
 ### Known limitations
 - `RESTAURANT_OWNER` and `DRIVER` accounts cannot place orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
-- There is no driver decline or reassignment timeout flow yet in Phase 4: a driver who never picks up an assigned order leaves it stuck in `READY` until Phase 5 admin force-reassign/cancel actions arrive.
+- There is no automatic driver decline or timeout flow; stuck `READY` or `OUT_FOR_DELIVERY` orders require manual admin resolution via `POST /api/v1/admin/orders/{id}/release-driver` (`READY` only) or `POST /api/v1/admin/orders/{id}/force-cancel` (any non-terminal order, including `OUT_FOR_DELIVERY`).
+- Admin JWT tokens have the same configurable lifetime (`app.jwt.expiration`, default 24h) as regular user tokens (account suspension still takes effect immediately via per-request DB status checks).
 - Driver location privacy & retention: only the latest driver coordinate (`current_location`, `last_location_at`) is stored (no historical bread-crumbing). Drivers see only customer first name, delivery address, restaurant name/address, total, and status (no email or phone); customers see only driver first name, vehicle type, delivery status, and a 3-decimal coarse coordinate strictly while `OUT_FOR_DELIVERY`.
 - Restaurants with `NULL` PostGIS `location` cannot be dispatched and remain `READY`.
 - Opening hours (`restaurant_opening_hours`) are stored and exposed, and are not yet enforced when placing orders.
-- Admin approval HTTP endpoints arrive in Phase 5 (`RestaurantOnboardingService.approveRestaurant` exists as a service method in Phase 2).
 - Razorpay webhooks with mismatched paid amount or currency remain unpaid and are NOT auto-refunded (logged as warnings and recorded in `webhook_event_logs`).
 - Refunds triggered against simulated/fake Razorpay payment IDs (such as local E2E runs via `scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries instead of failing HTTP requests; a real `PROCESSED` Razorpay refund requires a live test-mode capture payment ID.
-- The `dev` profile activates `DevDataSeeder` (seeding known test accounts) and must never be used in production; production runs use `SPRING_PROFILES_ACTIVE=prod` (configured in `backend/Dockerfile`) with env-only secrets.
+- The `dev` profile activates `DevDataSeeder` (seeding known-password local accounts including `admin@test.com`, `owner@test.com`, and `customer@test.com`) and must never be used in production; production runs use `SPRING_PROFILES_ACTIVE=prod` (configured in `backend/Dockerfile`) with env-only secrets and optional one-time `APP_ADMIN_BOOTSTRAP_*`.
 - CSRF is disabled because mutating requests require an explicit `Authorization: Bearer` JWT (while the `HttpOnly; SameSite=Lax` cookie is accepted for `GET`/`HEAD` only, e.g. SSE); `app.cookie.secure` defaults to `false` for local HTTP and is `true` in `prod`.
 
 ## 🔗 Live Demo
@@ -131,6 +131,11 @@ foodieflow-saas/
 | PATCH / POST | `/api/v1/driver/{availability,location}` | Driver availability toggle and latest GPS ping |
 | POST | `/api/v1/driver/orders/{orderId}/{pickup\|deliver}` | Driver pickup and delivery transitions |
 | GET | `/api/v1/orders/{id}/delivery` | Customer delivery partner & coarse location view |
+| GET / POST | `/api/v1/admin/restaurants/**` | Admin restaurant list, approve, reject, suspend, reinstate |
+| GET / POST | `/api/v1/admin/drivers/**` | Admin driver list, approve, suspend, reinstate |
+| GET / POST | `/api/v1/admin/users/**` | Admin user search, suspend, activate |
+| GET / POST | `/api/v1/admin/orders/**` | Admin order monitor, detail, force-cancel, release-driver |
+| GET | `/api/v1/admin/{metrics,audit-logs}` | Windowed platform metrics and append-only audit logs |
 
 ## 💻 Running locally (Windows PowerShell)
 

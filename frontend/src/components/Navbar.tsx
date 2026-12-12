@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { LogOut, ShoppingBag, Package, Store, Bike } from "lucide-react";
+import { LogOut, ShoppingBag, Package, Store, Bike, Shield } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 import { fetchMe, type UserMeResponse } from "@/lib/api";
@@ -99,6 +99,14 @@ export default function Navbar() {
                     Owner Dashboard
                   </Link>
                 </>
+              ) : activeUser?.role === "ADMIN" ? (
+                <Link
+                  href="/admin"
+                  className="flex items-center gap-2 whitespace-nowrap rounded-md bg-orange-600 px-3 py-2 font-medium text-white hover:bg-orange-700"
+                >
+                  <Shield className="h-4 w-4" />
+                  Admin Console
+                </Link>
               ) : activeUser?.role === "DRIVER" ? (
                 <Link
                   href="/driver"

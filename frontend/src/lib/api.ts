@@ -178,6 +178,8 @@ export type OwnerRestaurant = {
   longitude: number;
   status: string;
   paused: boolean;
+  rejectionReason?: string | null;
+  suspensionReason?: string | null;
   prepTimeMinutes: number;
   deliveryRadiusMeters: number;
   openingHours: OpeningHour[];
@@ -772,5 +774,337 @@ export async function fetchOrderDelivery(
     `/orders/${orderId}/delivery`,
     {},
     "Failed to load delivery status",
+  );
+}
+
+export type PaginatedResult<T> = {
+  content: T[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  first: boolean;
+  last: boolean;
+  empty: boolean;
+};
+
+export type AdminRestaurant = {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  slug: string;
+  cuisine: string | null;
+  addressLine: string;
+  status: string;
+  paused: boolean;
+  rejectionReason: string | null;
+  suspensionReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdminDriver = {
+  id: string;
+  userId: string;
+  fullName: string;
+  vehicleType: string;
+  licenseNumber: string;
+  status: string;
+  suspensionReason: string | null;
+  hasLocation: boolean;
+  lastLocationAt: string | null;
+  availableSince: string | null;
+  createdAt: string;
+  hasActiveDelivery: boolean;
+  warning: string | null;
+};
+
+export type AdminUser = {
+  id: string;
+  email: string;
+  fullName: string;
+  role: string;
+  status: string;
+  createdAt: string;
+};
+
+export type AdminOrderItem = {
+  name: string;
+  quantity: number;
+  priceInCents: number;
+};
+
+export type AdminOrder = {
+  id: string;
+  restaurantId: string;
+  restaurantName: string;
+  customerUserId: string;
+  customerFirstName: string;
+  deliveryPartnerId: string | null;
+  driverFirstName: string | null;
+  deliveryStatus: string | null;
+  status: string;
+  totalAmountInCents: number;
+  deliveryAddress: string;
+  rejectionReason: string | null;
+  createdAt: string;
+  paidAt: string | null;
+  acceptedAt: string | null;
+  preparingAt: string | null;
+  readyAt: string | null;
+  cancelledAt: string | null;
+  items: AdminOrderItem[];
+};
+
+export type AdminMetrics = {
+  from: string;
+  to: string;
+  ordersByStatus: Record<string, number>;
+  gmvInCents: number;
+  refundedTotalInCents: number;
+  activeRestaurants: number;
+  onlineDrivers: number;
+  busyDrivers: number;
+  usersByRole: Record<string, number>;
+};
+
+export type AdminAuditLog = {
+  id: string;
+  actorUserId: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  reason: string | null;
+  createdAt: string;
+};
+
+export async function fetchAdminRestaurants(filters?: {
+  status?: string;
+  q?: string;
+  page?: number;
+  size?: number;
+}): Promise<PaginatedResult<AdminRestaurant>> {
+  const params = new URLSearchParams({
+    page: String(filters?.page ?? 0),
+    size: String(filters?.size ?? 20),
+  });
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.q && filters.q.trim().length >= 2) params.set("q", filters.q.trim());
+  return requestJson<PaginatedResult<AdminRestaurant>>(
+    `/admin/restaurants?${params.toString()}`,
+    {},
+    "Failed to load restaurants",
+  );
+}
+
+export async function approveAdminRestaurant(id: string): Promise<AdminRestaurant> {
+  return requestJson<AdminRestaurant>(
+    `/admin/restaurants/${id}/approve`,
+    { method: "POST" },
+    "Failed to approve restaurant",
+  );
+}
+
+export async function rejectAdminRestaurant(
+  id: string,
+  reason: string,
+): Promise<AdminRestaurant> {
+  return requestJson<AdminRestaurant>(
+    `/admin/restaurants/${id}/reject`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+    "Failed to reject restaurant",
+  );
+}
+
+export async function suspendAdminRestaurant(
+  id: string,
+  reason: string,
+): Promise<AdminRestaurant> {
+  return requestJson<AdminRestaurant>(
+    `/admin/restaurants/${id}/suspend`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+    "Failed to suspend restaurant",
+  );
+}
+
+export async function reinstateAdminRestaurant(id: string): Promise<AdminRestaurant> {
+  return requestJson<AdminRestaurant>(
+    `/admin/restaurants/${id}/reinstate`,
+    { method: "POST" },
+    "Failed to reinstate restaurant",
+  );
+}
+
+export async function fetchAdminDrivers(filters?: {
+  status?: string;
+  page?: number;
+  size?: number;
+}): Promise<PaginatedResult<AdminDriver>> {
+  const params = new URLSearchParams({
+    page: String(filters?.page ?? 0),
+    size: String(filters?.size ?? 20),
+  });
+  if (filters?.status) params.set("status", filters.status);
+  return requestJson<PaginatedResult<AdminDriver>>(
+    `/admin/drivers?${params.toString()}`,
+    {},
+    "Failed to load drivers",
+  );
+}
+
+export async function approveAdminDriver(id: string): Promise<AdminDriver> {
+  return requestJson<AdminDriver>(
+    `/admin/drivers/${id}/approve`,
+    { method: "POST" },
+    "Failed to approve driver",
+  );
+}
+
+export async function suspendAdminDriver(
+  id: string,
+  reason: string,
+): Promise<AdminDriver> {
+  return requestJson<AdminDriver>(
+    `/admin/drivers/${id}/suspend`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+    "Failed to suspend driver",
+  );
+}
+
+export async function reinstateAdminDriver(id: string): Promise<AdminDriver> {
+  return requestJson<AdminDriver>(
+    `/admin/drivers/${id}/reinstate`,
+    { method: "POST" },
+    "Failed to reinstate driver",
+  );
+}
+
+export async function fetchAdminUsers(filters?: {
+  role?: string;
+  status?: string;
+  q?: string;
+  page?: number;
+  size?: number;
+}): Promise<PaginatedResult<AdminUser>> {
+  const params = new URLSearchParams({
+    page: String(filters?.page ?? 0),
+    size: String(filters?.size ?? 20),
+  });
+  if (filters?.role) params.set("role", filters.role);
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.q && filters.q.trim().length >= 2) params.set("q", filters.q.trim());
+  return requestJson<PaginatedResult<AdminUser>>(
+    `/admin/users?${params.toString()}`,
+    {},
+    "Failed to load users",
+  );
+}
+
+export async function suspendAdminUser(
+  id: string,
+  reason?: string,
+): Promise<AdminUser> {
+  return requestJson<AdminUser>(
+    `/admin/users/${id}/suspend`,
+    { method: "POST", body: JSON.stringify({ reason: reason ?? "" }) },
+    "Failed to suspend user",
+  );
+}
+
+export async function activateAdminUser(
+  id: string,
+  reason?: string,
+): Promise<AdminUser> {
+  return requestJson<AdminUser>(
+    `/admin/users/${id}/activate`,
+    { method: "POST", body: JSON.stringify({ reason: reason ?? "" }) },
+    "Failed to activate user",
+  );
+}
+
+export async function fetchAdminOrders(filters?: {
+  status?: string;
+  restaurantId?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  size?: number;
+}): Promise<PaginatedResult<AdminOrder>> {
+  const params = new URLSearchParams({
+    page: String(filters?.page ?? 0),
+    size: String(filters?.size ?? 20),
+  });
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.restaurantId) params.set("restaurantId", filters.restaurantId);
+  if (filters?.from) params.set("from", filters.from);
+  if (filters?.to) params.set("to", filters.to);
+  return requestJson<PaginatedResult<AdminOrder>>(
+    `/admin/orders?${params.toString()}`,
+    {},
+    "Failed to load orders",
+  );
+}
+
+export async function fetchAdminOrder(id: string): Promise<AdminOrder> {
+  return requestJson<AdminOrder>(
+    `/admin/orders/${id}`,
+    {},
+    "Failed to load order details",
+  );
+}
+
+export async function forceCancelAdminOrder(
+  id: string,
+  reason: string,
+): Promise<AdminOrder> {
+  return requestJson<AdminOrder>(
+    `/admin/orders/${id}/force-cancel`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+    "Failed to force-cancel order",
+  );
+}
+
+export async function releaseAdminOrderDriver(
+  id: string,
+  reason: string,
+): Promise<AdminOrder> {
+  return requestJson<AdminOrder>(
+    `/admin/orders/${id}/release-driver`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+    "Failed to release assigned driver",
+  );
+}
+
+export async function fetchAdminMetrics(filters?: {
+  from?: string;
+  to?: string;
+}): Promise<AdminMetrics> {
+  const params = new URLSearchParams();
+  if (filters?.from) params.set("from", filters.from);
+  if (filters?.to) params.set("to", filters.to);
+  const qs = params.toString();
+  return requestJson<AdminMetrics>(
+    `/admin/metrics${qs ? `?${qs}` : ""}`,
+    {},
+    "Failed to load metrics",
+  );
+}
+
+export async function fetchAdminAuditLogs(filters?: {
+  action?: string;
+  targetType?: string;
+  page?: number;
+  size?: number;
+}): Promise<PaginatedResult<AdminAuditLog>> {
+  const params = new URLSearchParams({
+    page: String(filters?.page ?? 0),
+    size: String(filters?.size ?? 20),
+  });
+  if (filters?.action) params.set("action", filters.action);
+  if (filters?.targetType) params.set("targetType", filters.targetType);
+  return requestJson<PaginatedResult<AdminAuditLog>>(
+    `/admin/audit-logs?${params.toString()}`,
+    {},
+    "Failed to load audit logs",
   );
 }

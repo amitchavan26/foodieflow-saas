@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle, Clock, Loader2, Store } from "lucide-react";
+import { AlertCircle, CheckCircle, Clock, Loader2, Store, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   fetchMe,
@@ -31,6 +31,7 @@ export default function PartnerRestaurantPage() {
   const [prepTimeMinutes, setPrepTimeMinutes] = useState("25");
   const [deliveryRadiusMeters, setDeliveryRadiusMeters] = useState("5000");
   const [submitting, setSubmitting] = useState(false);
+  const [reapplying, setReapplying] = useState(false);
 
   useEffect(() => {
     if (!getToken()) {
@@ -78,6 +79,7 @@ export default function PartnerRestaurantPage() {
         deliveryRadiusMeters: Number(deliveryRadiusMeters),
       });
       setApplication(created);
+      setReapplying(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit application");
     } finally {
@@ -110,7 +112,53 @@ export default function PartnerRestaurantPage() {
     );
   }
 
-  if (application) {
+  if (application && !reapplying) {
+    if (application.status === "REJECTED") {
+      return (
+        <main className="min-h-screen bg-gray-50 p-6">
+          <div className="mx-auto max-w-xl rounded-xl border border-red-200 bg-white p-8 shadow-sm">
+            <div className="flex items-center gap-3">
+              <XCircle className="h-8 w-8 text-red-600" />
+              <div>
+                <h1 className="text-2xl font-bold text-gray-900">{application.name}</h1>
+                <span className="mt-1 inline-block rounded-full bg-red-100 px-3 py-0.5 text-xs font-semibold text-red-800">
+                  {application.status}
+                </span>
+              </div>
+            </div>
+            <p className="mt-4 text-sm text-gray-700">
+              Your restaurant application was rejected by an administrator.
+            </p>
+            {application.rejectionReason && (
+              <div className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-800">
+                <span className="font-semibold">Reason: </span>
+                {application.rejectionReason}
+              </div>
+            )}
+            <Button
+              type="button"
+              variant="primary"
+              className="mt-6"
+              onClick={() => {
+                setName(application.name || "");
+                setCuisine(application.cuisine || "");
+                setDescription(application.description || "");
+                setPhone(application.phone || "");
+                setAddressLine(application.addressLine || "");
+                setLatitude(String(application.latitude ?? "40.7128"));
+                setLongitude(String(application.longitude ?? "-74.0060"));
+                setPrepTimeMinutes(String(application.prepTimeMinutes ?? 25));
+                setDeliveryRadiusMeters(String(application.deliveryRadiusMeters ?? 5000));
+                setReapplying(true);
+              }}
+            >
+              Apply Again
+            </Button>
+          </div>
+        </main>
+      );
+    }
+
     return (
       <main className="min-h-screen bg-gray-50 p-6">
         <div className="mx-auto max-w-xl rounded-xl border bg-white p-8 shadow-sm">
