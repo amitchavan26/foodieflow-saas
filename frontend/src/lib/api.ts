@@ -3,11 +3,13 @@ import { emitToast } from "@/lib/toastEvents";
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly details?: Record<string, string>;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, details?: Record<string, string>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -256,16 +258,30 @@ function getHeaders(): HeadersInit {
   return headers;
 }
 
-async function readError(response: Response, fallback: string) {
+async function readErrorPayload(
+  response: Response,
+  fallback: string,
+): Promise<{ message: string; details?: Record<string, string> }> {
   const errorData = await response.json().catch(() => ({}));
   const typed = errorData as { message?: string; details?: Record<string, string> };
   if (typed.details && typeof typed.details === "object") {
-    const firstMsg = Object.values(typed.details)[0];
+    const cleanDetails: Record<string, string> = {};
+    for (const [k, v] of Object.entries(typed.details)) {
+      if (typeof v === "string" && v.trim() !== "") {
+        cleanDetails[k] = v;
+      }
+    }
+    const firstMsg = Object.values(cleanDetails)[0];
     if (firstMsg) {
-      return firstMsg;
+      return { message: firstMsg, details: cleanDetails };
     }
   }
-  return typed.message || fallback;
+  return { message: typed.message || fallback };
+}
+
+async function readError(response: Response, fallback: string) {
+  const { message } = await readErrorPayload(response, fallback);
+  return message;
 }
 
 function handleUnauthorized(): never {
@@ -302,7 +318,7 @@ async function requestJson<T>(
     handleUnauthorized();
   }
   if (!response.ok) {
-    const message = await readError(response, fallbackError);
+    const { message, details } = await readErrorPayload(response, fallbackError);
     if (response.status === 403) {
       emitToast({
         variant: "error",
@@ -310,7 +326,7 @@ async function requestJson<T>(
         description: message,
       });
     }
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, details);
   }
   if (response.status === 204) {
     return undefined as T;

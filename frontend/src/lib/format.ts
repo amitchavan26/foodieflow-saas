@@ -7,6 +7,35 @@ const inrFormatter = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 2,
 });
 
+export const MAX_MENU_ITEM_PRICE_PAISE = 500_000;
+
+export function parseRupeesToPaise(
+  raw: string,
+  maxPaise: number = MAX_MENU_ITEM_PRICE_PAISE,
+): { paise: number; error?: undefined } | { paise?: undefined; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { error: "Price is required." };
+  }
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return { error: "Enter a valid non-negative price (up to 2 decimal places)." };
+  }
+  const [wholePart, fracPart = ""] = trimmed.split(".");
+  if (fracPart.length > 2) {
+    return { error: "Price supports up to 2 decimal places." };
+  }
+  const whole = Number(wholePart);
+  const frac = Number(fracPart.padEnd(2, "0"));
+  const paise = whole * 100 + frac;
+  if (!Number.isSafeInteger(paise) || paise <= 0) {
+    return { error: "Price must be greater than ₹0.00." };
+  }
+  if (paise > maxPaise) {
+    return { error: `Price cannot exceed ${formatINR(maxPaise)}.` };
+  }
+  return { paise };
+}
+
 export function formatINR(paise: number): string {
   const safe = Number.isFinite(paise) ? paise : 0;
   return inrFormatter.format(safe / 100);
