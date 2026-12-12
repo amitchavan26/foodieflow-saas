@@ -8,6 +8,13 @@ public interface PaymentGateway {
 
     boolean verifyWebhookSignature(String payload, String signature);
 
+    boolean verifyPaymentSignature(String pspOrderId, String pspPaymentId, String signature);
+
+    PspRefund refund(String pspPaymentId, long amountInCents);
+
     record PspOrder(String pspOrderId, long amountInCents, String currency, String publicKeyId) {
+    }
+
+    record PspRefund(String pspRefundId) {
     }
 }

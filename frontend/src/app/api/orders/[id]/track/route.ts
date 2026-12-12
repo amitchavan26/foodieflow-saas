@@ -1,4 +1,3 @@
-import { getToken } from "@/lib/auth";
 import { getApiBaseUrl } from "@/lib/api";
 
 export async function GET(
@@ -6,9 +5,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id: orderId } = await params;
-  const token = getToken();
+  const authHeader = request.headers.get("authorization");
 
-  if (!token) {
+  if (!authHeader || !authHeader.startsWith("Bearer ") || authHeader.slice(7).trim() === "") {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -18,9 +17,9 @@ export async function GET(
     const backendResponse = await fetch(backendUrl, {
       headers: {
         Accept: "text/event-stream",
-        Authorization: `Bearer ${token}`,
+        Authorization: authHeader,
       },
-      // Don't forward credentials - we use Authorization header
+      cache: "no-store",
     });
 
     if (!backendResponse.ok || !backendResponse.body) {

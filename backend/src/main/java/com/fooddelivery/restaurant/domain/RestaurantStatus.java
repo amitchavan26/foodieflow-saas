@@ -4,5 +4,6 @@ public enum RestaurantStatus {
     PENDING_APPROVAL,
     ACTIVE,
     SUSPENDED,
+    REJECTED,
     CLOSED
 }

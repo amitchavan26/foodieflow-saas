@@ -23,7 +23,7 @@ import java.util.UUID;
 
 @Slf4j
 @Component
-@Profile("dev")
+@Profile("dev & !prod")
 @RequiredArgsConstructor
 public class DevDataSeeder implements CommandLineRunner {
 
@@ -63,6 +63,18 @@ public class DevDataSeeder implements CommandLineRunner {
         });
         log.info("Customer user created");
 
+        // 2b. Create dev-only admin user
+        userRepository.findByEmail("admin@test.com").orElseGet(() -> {
+            User u = new User();
+            u.setEmail("admin@test.com");
+            u.setPasswordHash(passwordEncoder.encode("password123"));
+            u.setFullName("Dev Admin");
+            u.setStatus(UserStatus.ACTIVE);
+            u.setRole(User.UserRole.ADMIN);
+            return userRepository.save(u);
+        });
+        log.info("Dev admin user ensured");
+
         // 3. Create test restaurant
         Restaurant restaurant = restaurantRepository.findBySlug("pizza-paradise").orElseGet(() -> {
             Restaurant r = new Restaurant();
@@ -70,11 +82,12 @@ public class DevDataSeeder implements CommandLineRunner {
             r.setName("Pizza Paradise");
             r.setSlug("pizza-paradise");
             r.setDescription("The best pizza in town!");
+            r.setCuisine("Italian");
             r.setPhone("555-0199");
-            r.setAddressLine("123 Main St, Foodie City");
-            r.setLatitude(new BigDecimal("40.712800"));
-            r.setLongitude(new BigDecimal("-74.006000"));
-            r.setLocation(GEOMETRY_FACTORY.createPoint(new Coordinate(-74.006000, 40.712800)));
+            r.setAddressLine("123 FC Road, Pune");
+            r.setLatitude(new BigDecimal("18.520400"));
+            r.setLongitude(new BigDecimal("73.856700"));
+            r.setLocation(GEOMETRY_FACTORY.createPoint(new Coordinate(73.856700, 18.520400)));
             r.setStatus(RestaurantStatus.ACTIVE);
             r.setPrepTimeMinutes(30);
             r.setDeliveryRadiusMeters(5000);
@@ -89,6 +102,26 @@ public class DevDataSeeder implements CommandLineRunner {
         log.info("Restaurant: {}", restaurant.getId());
         restaurantRepository.flush();
 
+        var existingCategories = jdbcTemplate.queryForList(
+                "SELECT id FROM menu_categories WHERE restaurant_id = ? ORDER BY sort_order ASC LIMIT 1",
+                UUID.class,
+                restaurant.getId()
+        );
+        UUID categoryId;
+        if (existingCategories.isEmpty()) {
+            categoryId = UUID.randomUUID();
+            jdbcTemplate.update(
+                    "INSERT INTO menu_categories (id, restaurant_id, name, display_order, sort_order) VALUES (?, ?, ?, ?, ?)",
+                    categoryId,
+                    restaurant.getId(),
+                    "Pizzas",
+                    1,
+                    1
+            );
+        } else {
+            categoryId = existingCategories.get(0);
+        }
+
         Integer menuCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM menu_items WHERE restaurant_id = ?",
                 Integer.class,
@@ -96,13 +129,20 @@ public class DevDataSeeder implements CommandLineRunner {
         );
         if (menuCount == null || menuCount == 0) {
             jdbcTemplate.update(
-                    "INSERT INTO menu_items (id, restaurant_id, name, description, price_in_cents, is_available) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO menu_items (id, restaurant_id, category_id, name, description, price_in_cents, is_available) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     UUID.randomUUID(),
                     restaurant.getId(),
+                    categoryId,
                     "Margherita Pizza",
                     "Classic cheese and tomato pizza",
                     49900L,
                     true
+            );
+        } else {
+            jdbcTemplate.update(
+                    "UPDATE menu_items SET category_id = ? WHERE restaurant_id = ? AND category_id IS NULL",
+                    categoryId,
+                    restaurant.getId()
             );
         }
 

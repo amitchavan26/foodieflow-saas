@@ -41,6 +41,7 @@ dependencies {
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.security:spring-security-test")
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.4.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     implementation("org.springframework.retry:spring-retry")
@@ -64,6 +65,7 @@ tasks.withType<Test> {
     environment("RAZORPAY_WEBHOOK_SECRET", "test-only-not-a-real-webhook-secret")
     environment("RAZORPAY_KEY_ID", "test-only-not-a-real-razorpay-key-id")
     environment("RAZORPAY_KEY_SECRET", "test-only-not-a-real-razorpay-key-secret")
+    environment("APP_SCHEDULING_ENABLED", "false")
 }
 
 // Force the JVM to use UTC to prevent Postgres "Asia/Calcutta" timezone errors
@@ -73,5 +75,8 @@ tasks.withType<JavaExec> {
 
 tasks.withType<Test> {
     jvmArgs = listOf("-Duser.timezone=UTC")
+    // Prevent cached Spring Boot test contexts from exhausting Postgres max_connections (100).
+    systemProperty("spring.datasource.hikari.maximum-pool-size", "4")
+    systemProperty("spring.datasource.hikari.minimum-idle", "1")
 }
 

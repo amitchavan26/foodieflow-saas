@@ -1,7 +1,6 @@
 package com.fooddelivery.order.api;
 
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -20,14 +19,14 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.fooddelivery.common.security.CurrentUserService;
-import com.fooddelivery.common.security.RequireTenantOwnership;
+import com.fooddelivery.order.api.dto.CancelOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.api.dto.OrderResponse;
 import com.fooddelivery.order.api.dto.PageResponse;
+import com.fooddelivery.order.api.dto.VerifyPaymentRequest;
 import com.fooddelivery.order.application.OrderService;
 import com.fooddelivery.order.application.OrderTrackingService;
-import com.fooddelivery.order.application.OrderWorkflowSimulator;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -41,12 +40,10 @@ public class OrderController {
 
     private final OrderService orderService;
     private final OrderTrackingService trackingService;
-    private final ObjectProvider<OrderWorkflowSimulator> workflowSimulator;
     private final CurrentUserService currentUserService;
 
     @PostMapping("/restaurants/{restaurantId}/orders")
-    @PreAuthorize("isAuthenticated()")
-    @RequireTenantOwnership
+    @PreAuthorize("hasRole('CUSTOMER')")
     @ResponseStatus(HttpStatus.CREATED)
     public CreateOrderResponse createOrder(
             @PathVariable UUID restaurantId,
@@ -72,15 +69,28 @@ public class OrderController {
         return orderService.getMyOrder(orderId, currentUserService.getCurrentUserId());
     }
 
+    @PostMapping("/orders/{orderId}/verify-payment")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public OrderResponse verifyPayment(
+            @PathVariable UUID orderId,
+            @Valid @RequestBody VerifyPaymentRequest request
+    ) {
+        return orderService.verifyCustomerPayment(orderId, currentUserService.getCurrentUserId(), request);
+    }
+
+    @PostMapping("/orders/{orderId}/cancel")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public OrderResponse cancelOrder(
+            @PathVariable UUID orderId,
+            @RequestBody(required = false) @Valid CancelOrderRequest request
+    ) {
+        String reason = request != null ? request.reason() : null;
+        return orderService.cancelOrder(orderId, currentUserService.getCurrentUserId(), reason);
+    }
+
     @GetMapping(value = "/orders/{orderId}/track", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @PreAuthorize("isAuthenticated()")
     public SseEmitter trackOrder(@PathVariable UUID orderId) {
-        // 1. Set up the SSE connection and emit the initial status (synchronous, fast)
-        SseEmitter emitter = trackingService.subscribe(orderId, currentUserService.getCurrentUserId());
-        
-        // 2. Trigger the background async simulation (returns instantly, does NOT block the HTTP thread)
-        workflowSimulator.ifAvailable(sim -> sim.simulate(orderId));
-        
-        return emitter;
+        return trackingService.subscribe(orderId, currentUserService.getCurrentUserId());
     }
 }

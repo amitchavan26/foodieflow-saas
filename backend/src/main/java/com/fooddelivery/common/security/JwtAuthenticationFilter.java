@@ -40,10 +40,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
             jwt = header.substring(7);
-        } 
-        
-        // 2. FALLBACK: Check HttpOnly Cookie (This is the secure, audit-compliant way for SSE!)
-        if (jwt == null) {
+        }
+
+        // 2. FALLBACK: Check HttpOnly Cookie for GET/HEAD only (needed for EventSource/SSE;
+        // mutating requests must use Authorization: Bearer).
+        if (jwt == null && isReadMethod(request.getMethod())) {
             jwt = extractTokenFromCookie(request);
         }
 
@@ -56,8 +57,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String userEmail = jwtService.extractUsername(jwt);
             if (userEmail != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                 UserDetails userDetails = userDetailsService.loadUserByUsername(userEmail);
-                
-                if (jwtService.isTokenValid(jwt, userDetails)) {
+
+                if (!userDetails.isEnabled()) {
+                    log.warn("Rejecting JWT for non-active user: {}", userEmail);
+                } else if (jwtService.isTokenValid(jwt, userDetails)) {
                     UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                             userDetails,
                             null,
@@ -72,6 +75,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private static boolean isReadMethod(String method) {
+        return "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
     }
 
     private String extractTokenFromCookie(HttpServletRequest request) {

@@ -30,7 +30,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         "/api/v1/auth/login", new RateLimitConfig(5, 60),      // 5 req/min
         "/api/v1/auth/register", new RateLimitConfig(3, 60),   // 3 req/min
         "/api/v1/auth/logout", new RateLimitConfig(10, 60),     // 10 req/min
-        "/api/v1/restaurants/*/orders", new RateLimitConfig(10, 60) // 10 orders/min per IP
+        "/api/v1/restaurants/*/orders", new RateLimitConfig(10, 60), // 10 orders/min per IP
+        "/api/v1/orders/*/verify-payment", new RateLimitConfig(10, 60)
     );
 
     // In-memory store: ip:endpoint -> request timestamps

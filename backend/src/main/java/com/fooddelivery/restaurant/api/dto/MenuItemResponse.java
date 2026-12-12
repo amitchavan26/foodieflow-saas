@@ -5,6 +5,7 @@ import java.util.UUID;
 
 public record MenuItemResponse(
     UUID id,
+    UUID categoryId,
     String name,
     String description,
     Long priceInCents,
@@ -13,6 +14,7 @@ public record MenuItemResponse(
     public static MenuItemResponse fromEntity(MenuItem item) {
         return new MenuItemResponse(
             item.getId(),
+            item.getCategoryId(),
             item.getName(),
             item.getDescription(),
             item.getPriceInCents(),

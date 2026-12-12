@@ -1,5 +1,6 @@
 package com.fooddelivery.common.security;
 
+import com.fooddelivery.user.domain.UserStatus;
 import com.fooddelivery.user.infrastructure.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -20,6 +21,10 @@ public class CustomUserDetailsService implements UserDetailsService {
                 .map(user -> new org.springframework.security.core.userdetails.User(
                         user.getEmail(),
                         user.getPasswordHash(),
+                        user.getStatus() == UserStatus.ACTIVE,
+                        true,
+                        true,
+                        true,
                         Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
                 ))
                 .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));

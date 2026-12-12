@@ -1,6 +1,12 @@
 package com.fooddelivery.payment.application;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.UUID;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Value;
@@ -62,6 +68,49 @@ public class RazorpayPaymentGateway implements PaymentGateway {
         } catch (Exception e) {
             log.warn("Invalid Razorpay webhook signature: {}", e.getMessage());
             return false;
+        }
+    }
+
+    @Override
+    public boolean verifyPaymentSignature(String pspOrderId, String pspPaymentId, String signature) {
+        if (keySecret == null || keySecret.isBlank()
+                || pspOrderId == null || pspOrderId.isBlank()
+                || pspPaymentId == null || pspPaymentId.isBlank()
+                || signature == null || signature.isBlank()) {
+            return false;
+        }
+        try {
+            String message = pspOrderId.trim() + "|" + pspPaymentId.trim();
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(keySecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            String expected = HexFormat.of().formatHex(mac.doFinal(message.getBytes(StandardCharsets.UTF_8)));
+            return MessageDigest.isEqual(
+                    expected.getBytes(StandardCharsets.UTF_8),
+                    signature.trim().toLowerCase().getBytes(StandardCharsets.UTF_8)
+            );
+        } catch (Exception e) {
+            log.warn("Failed verifying payment signature: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public PspRefund refund(String pspPaymentId, long amountInCents) {
+        if (pspPaymentId == null || pspPaymentId.isBlank()) {
+            throw new PaymentGatewayException("Missing PSP payment id");
+        }
+        if (keyId == null || keyId.isBlank() || keySecret == null || keySecret.isBlank()) {
+            throw new PaymentGatewayException("Razorpay is not configured");
+        }
+        try {
+            RazorpayClient client = new RazorpayClient(keyId, keySecret);
+            JSONObject request = new JSONObject();
+            request.put("amount", amountInCents);
+            com.razorpay.Refund created = client.payments.refund(pspPaymentId, request);
+            return new PspRefund(created.get("id"));
+        } catch (RazorpayException e) {
+            log.warn("Razorpay refund failed for payment {}: {}", pspPaymentId, e.getMessage());
+            throw new PaymentGatewayException("Razorpay refund failed: " + e.getMessage(), e);
         }
     }
 

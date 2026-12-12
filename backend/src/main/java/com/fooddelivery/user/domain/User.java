@@ -1,5 +1,6 @@
 package com.fooddelivery.user.domain;
 
+import java.time.Instant;
 import com.fooddelivery.common.persistence.BaseAuditedEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -36,6 +37,9 @@ public class User extends BaseAuditedEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private UserRole role = UserRole.CUSTOMER;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
 
     public enum UserRole {
         CUSTOMER, RESTAURANT_OWNER, DRIVER, ADMIN

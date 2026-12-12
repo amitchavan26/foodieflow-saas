@@ -14,7 +14,13 @@ public record OrderResponse(
         long totalInCents,
         String deliveryAddress,
         Instant createdAt,
-        List<OrderItemResponse> items
+        List<OrderItemResponse> items,
+        String rejectionReason,
+        Instant paidAt,
+        Instant acceptedAt,
+        Instant preparingAt,
+        Instant readyAt,
+        Instant cancelledAt
 ) {
     public static OrderResponse fromEntity(Order order) {
         List<OrderItemResponse> items = order.getItems() == null
@@ -29,7 +35,13 @@ public record OrderResponse(
                 total,
                 order.getDeliveryAddress(),
                 order.getCreatedAt(),
-                items
+                items,
+                order.getRejectionReason(),
+                order.getPaidAt(),
+                order.getAcceptedAt(),
+                order.getPreparingAt(),
+                order.getReadyAt(),
+                order.getCancelledAt()
         );
     }
 }

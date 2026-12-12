@@ -1,9 +1,36 @@
+import type { Metadata } from "next";
+import { Suspense } from "react";
 import RestaurantClient from "./RestaurantClient";
+import { Skeleton } from "@/components/ui/skeleton";
 
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+export const metadata: Metadata = {
+  title: "Restaurant Menu",
+};
+
+async function RestaurantPageContent({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   const { id } = await params;
-  
-  // RestaurantClient is a "use client" component, which naturally 
-  // handles the dynamic rendering and state management safely.
   return <RestaurantClient restaurantId={id} />;
+}
+
+export default function Page({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+          <Skeleton className="h-36 w-full rounded-[var(--radius-xl)]" />
+          <Skeleton className="h-64 w-full rounded-[var(--radius-xl)]" />
+        </main>
+      }
+    >
+      <RestaurantPageContent params={params} />
+    </Suspense>
+  );
 }

@@ -5,6 +5,7 @@ export function setToken(token: string) {
   if (typeof window !== "undefined") {
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.removeItem(LEGACY_TOKEN_KEY);
+    window.dispatchEvent(new Event("auth-change"));
   }
 }
 
@@ -19,6 +20,7 @@ export function removeToken() {
   if (typeof window !== "undefined") {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(LEGACY_TOKEN_KEY);
+    window.dispatchEvent(new Event("auth-change"));
   }
 }
 

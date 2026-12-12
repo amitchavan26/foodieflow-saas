@@ -19,10 +19,10 @@ public class MenuItem extends BaseAuditedEntity {
     @Column(name = "restaurant_id", nullable = false, updatable = false)
     private UUID restaurantId;
 
-    @Column(name = "category_id", nullable = false)
+    @Column(name = "category_id")
     private UUID categoryId;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "category_id", insertable = false, updatable = false)
     private MenuCategory category;
 
@@ -42,6 +42,47 @@ public class MenuItem extends BaseAuditedEntity {
     private Instant deletedAt;
 
     protected MenuItem() {
+    }
+
+    public MenuItem(
+            UUID restaurantId,
+            UUID categoryId,
+            String name,
+            String description,
+            long priceInCents,
+            boolean available
+    ) {
+        this.restaurantId = restaurantId;
+        this.categoryId = categoryId;
+        this.name = name;
+        this.description = description;
+        this.priceInCents = priceInCents;
+        this.available = available;
+    }
+
+    public void setCategoryId(UUID categoryId) {
+        this.categoryId = categoryId;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public void setPriceInCents(long priceInCents) {
+        this.priceInCents = priceInCents;
+    }
+
+    public void setAvailable(boolean available) {
+        this.available = available;
+    }
+
+    public void markDeleted(Instant deletedAt) {
+        this.deletedAt = deletedAt;
+        this.available = false;
     }
 
     public UUID getRestaurantId() {
