@@ -38,7 +38,25 @@ Key engineering characteristics:
 - **Notification Outbox & Bell Inbox** — `V13` `notification_outbox` with `AFTER_COMMIT` `REQUIRES_NEW` listener, unique `(event_id, channel, recipient_user_id)` deduplication, PII-free `IN_APP` Bell dropdown + `/notifications` inbox, `FOR UPDATE SKIP LOCKED` async `EMAIL`/`SMS` processing with exponential backoff (`30s` base, max `5` attempts) and retention purge (`30` days read/sent, `90` days in-app cap).
 
 ### Planned / Pending (Phase 8)
-- **Phase 8 Live Verification & Merge Readiness** — Scripted end-to-end walkthrough on fresh `fooddelivery_e2e` DB, capture of compressed redacted screenshots under `docs/screenshots/`, final release audit, and merge plan. *(In the latest verification pass, PostgreSQL integration tests and live `fooddelivery_e2e` browser flows were blocked in the container environment due to unavailable DB credentials/Docker socket access; see Test Strategy below.)*
+- **Phase 8 Scripted E2E & Merge Readiness** — Scripted PowerShell end-to-end verification (`scripts/e2e.ps1`) on fresh `fooddelivery_e2e`, final release audit, and merge readiness review.
+
+---
+
+## Screenshots
+
+Captured against clean `fooddelivery_e2e` seeded data at `1280×800`:
+
+| Home (Pune discovery) | Restaurant & Sticky Cart |
+|---|---|
+| ![Home](docs/screenshots/01-home.png) | ![Restaurant & Cart](docs/screenshots/02-restaurant-cart.png) |
+
+| Customer Order Tracking | Owner Live Order Board |
+|---|---|
+| ![Order Tracking](docs/screenshots/03-order-tracking.png) | ![Owner Order Board](docs/screenshots/04-owner-orders.png) |
+
+| Driver Dashboard | Admin Console |
+|---|---|
+| ![Driver Dashboard](docs/screenshots/05-driver-dashboard.png) | ![Admin Console](docs/screenshots/06-admin-console.png) |
 
 ---
 
@@ -109,7 +127,7 @@ stateDiagram-v2
 | Backend | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, ArchUnit |
 | Database & Spatial | PostgreSQL 15, PostGIS 3.3 (`ST_DWithin`, `ST_Distance`), Flyway migrations (`V1`, `V3`–`V13`) |
 | Payments | Razorpay Java SDK + Razorpay Checkout.js (test mode, HMAC-SHA256 verification) |
-| Testing | JUnit 5, Spring Boot Test, Mockito, Vitest 4.1, React Testing Library 16.3, Playwright |
+| Testing | JUnit 5, Spring Boot Test, Mockito, ArchUnit, Vitest 4.1, React Testing Library 16.3 |
 | CI & Tooling | GitHub Actions (`.github/workflows/backend-ci.yml`, `frontend-ci.yml`), ESLint 9, Docker |
 
 ---
@@ -138,7 +156,7 @@ FoodDelivery/
 │   ├── src/context/       # Hydration-safe CartContext
 │   ├── src/lib/           # Typed API client, auth token helpers, format & currency utils
 │   └── src/__tests__/     # Vitest + Testing Library suites (15 files, 63 tests)
-├── docs/                  # architecture.md, concurrency.md, database.md, system-design.md
+├── docs/                  # architecture.md, concurrency.md, database.md, system-design.md, screenshots/
 ├── scripts/               # simulate-payment.ps1
 └── .github/workflows/
 ```
@@ -188,7 +206,7 @@ FoodDelivery/
    npm audit --omit=dev
    npm run dev
    ```
-   Seeded local `dev` accounts (`DevDataSeeder`, password `password123`): `customer@test.com`, `owner@test.com`, `admin@test.com`.
+   Seeded local `dev` accounts (`DevDataSeeder`; see `DevDataSeeder.java` for local credentials): `customer@test.com`, `owner@test.com`, `admin@test.com`.
 
 5. **Simulate a local Razorpay payment webhook**:
    ```powershell
@@ -201,12 +219,11 @@ FoodDelivery/
 
 | Suite | Scope | Verified Result |
 |---|---|---|
-| **Frontend Lint & Types** | ESLint (`eslint-config-next`) + `tsc --noEmit` | **Passed** (`0` lint errors/warnings, `0` TS errors) |
-| **Frontend Unit & Component (`vitest`)** | Hydration safety (`hydrateRoot`), WCAG CSS token contrast, heading order & label coverage on every page, cart/checkout, customer order tracking, owner board & menu/hours, driver GPS throttle & states, partner onboarding, admin tabs/dialogs/cards | **15 files, 63 / 63 tests passed** |
+| **Backend JUnit Suite (`./gradlew clean test`)** | **21 classes** on PostgreSQL 15 + PostGIS 3.3 (`fooddelivery_test`): ArchUnit boundaries, order state machine & service unit tests, payment HMAC/webhook/refunds, search & verify-payment, lifecycle, PostGIS dispatch concurrency, admin operations & security reflection, notification outbox & concurrency | **93 tests (21 classes), 0 failed, 0 errors** |
+| **Frontend Lint & Types** | ESLint (`eslint-config-next`) + `npx tsc --noEmit` | **Passed** (`0` lint errors/warnings, `0` TS errors) |
+| **Frontend Unit & Component (`vitest`)** | Hydration safety (`hydrateRoot`), WCAG CSS token contrast, heading order & label coverage on every page, cart/checkout, customer order tracking, owner board & menu/hours, driver GPS throttle & states, partner onboarding, admin tabs/dialogs/cards | **15 files, 63 tests passed (`npm test`)** |
 | **Frontend Production Build & Audit** | `next build` + `npm audit --omit=dev` | **Passed** (16 routes built, `0` production vulnerabilities) |
-| **Frontend Browser Smoke (`next start`, Playwright)** | `360px`, `768px`, `1280px` public routes, keyboard `Tab` pass, unauth redirects on `/owner`, `/owner/orders`, `/driver`, `/admin`, `/partner/*` | **Passed** (`0` horizontal overflow, `CLS = 0` at 360/768/1280) |
-| **Backend ArchUnit & Unit Suites** | `ModularMonolithArchitectureTest` (4), `OrderStateMachineTest` (5), `OrderServiceTest` (7), `RazorpayPaymentGatewayTest` (2) | **4 classes, 18 / 18 tests passed** |
-| **Backend Postgres Integration & Concurrency Suites** | 17 `@SpringBootTest` + Flyway classes (`77` test methods covering search, payment verification + rate limit, lifecycle, refunds, 20x dispatch & admin races, notification outbox & concurrency) on `fooddelivery_test` | **Compiled (`testClasses` passed); runtime blocked in WSL container** (`PSQLException: FATAL: password authentication failed for user "postgres"` on `127.0.0.1:5432`) |
+| **Live E2E & Browser Verification (`fooddelivery_e2e`)** | Full order-to-delivery notification flow + webhook replay idempotency + masked email log (`LoggingEmailSender`), multi-viewport (`360px`/`768px`/`1280px`) partner/owner/driver/admin journeys, `PerformanceObserver` `"layout-shift"` CLS on hard reload (customer & owner, `360px`/`1280px`) | **Passed** (`0` console errors, `0` Next stderr bytes, `CLS <= 0.0009`) |
 
 ---
 
@@ -217,6 +234,7 @@ FoodDelivery/
 3. **Flyway migration drift vs JPA entities**: Validated entity column types, check constraints, and indexes against Flyway `V1` and `V3`–`V13` under `spring.jpa.hibernate.ddl-auto=validate` (`V7__align_schema_with_entities.sql` and subsequent migrations), ensuring startup fails immediately on any schema mismatch.
 4. **Tests wiping the local dev database**: Configured Gradle's `test` task in `backend/build.gradle.kts` to bind `SPRING_DATASOURCE_URL` explicitly to `jdbc:postgresql://localhost:5432/fooddelivery_test` with isolated test-only credentials so running `./gradlew test` never touches the `fooddelivery` development database.
 5. **Driver dispatch race & cross-module lock deadlock**: Fixed concurrent driver double-assignment across simultaneous `OrderReadyEvent` and driver availability/location updates using PostGIS `ST_DWithin` + `FOR UPDATE SKIP LOCKED`, enforcing deterministic lock ordering ([docs/concurrency.md](docs/concurrency.md)) verified by 20-thread concurrency tests (`DispatchAndConcurrencyIntegrationTest`).
+6. **Notification retry-cap test miscount (`NotificationIntegrationTest`)**: `verify(emailSender, times(5)).send(any(), ...)` reported `"Wanted 5 times but was 6 times"`; `ArgumentCaptor` + per-run DB inspection proved it was a test isolation bug rather than an off-by-one production retry cap — Scenario 1's `markPaid` had enqueued an `ORDER_PAID` `EMAIL` row that remained `PENDING` in `notification_outbox` without resetting `emailSender` before Scenario 4, adding 1 extra call on run 1 while `RETRY_CAP_1` stopped cleanly at 5 attempts.
 
 ---
 
@@ -233,13 +251,12 @@ FoodDelivery/
   - Stuck `READY` or `OUT_FOR_DELIVERY` deliveries have no automated driver timeout; admins resolve them via `release-driver` or `force-cancel`.
   - Restaurants with `NULL` PostGIS location cannot be auto-dispatched and remain `READY`.
   - Only the latest driver coordinate (`current_location`) is persisted; customers see a 3-decimal coarse coordinate strictly while `OUT_FOR_DELIVERY`.
-  - Refunds on simulated local payments (`scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries until tested with a real test-mode capture ID.
+  - Refunds on simulated local payments (`scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries until tested with a real test-mode capture ID; similarly, live `POST /api/v1/restaurants/{id}/orders` calls against external Razorpay returned `502` (`BAD_REQUEST_ERROR:Authentication failed`) in the latest local run when the dev keys were rejected by Razorpay (live E2E order lifecycle checks used SQL-seeded `PENDING_PAYMENT` orders + `scripts/simulate-payment.ps1`).
   - CSRF is disabled because mutating endpoints require `Authorization: Bearer` headers while the `HttpOnly; SameSite=Lax` cookie applies only to `GET`/`HEAD` requests.
-  - `docs/screenshots/` is omitted pending Phase 8 live `fooddelivery_e2e` database execution outside this container.
 
 ---
 
 ## Roadmap
 
-1. **Phase 8 (Next)**: Run full PostgreSQL integration suite on `fooddelivery_test`, execute scripted end-to-end journeys on fresh `fooddelivery_e2e`, capture redacted UI screenshots under `docs/screenshots/`, complete final release audit, and merge to `main`.
+1. **Phase 8 (Next)**: Execute scripted PowerShell end-to-end journeys (`scripts/e2e.ps1`) on fresh `fooddelivery_e2e`, complete final release audit, and merge to `main`.
 2. **Post-MVP Hardening**: Same-transaction `notification_outbox` persistence, pluggable SMTP/SES + Twilio providers, pending-payment checkout resumption, automated driver assignment timeout/re-dispatch, and opening-hour checkout enforcement.
