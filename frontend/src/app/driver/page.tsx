@@ -1,20 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Bike,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   LocateFixed,
-  Loader2,
   MapPin,
   PackageCheck,
   Power,
+  Radio,
   RefreshCw,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
+  ApiError,
   deliverDriverOrder,
   fetchDriverOrders,
   fetchDriverProfile,
@@ -25,22 +28,53 @@ import {
   type DriverProfile,
 } from "@/lib/api";
 import { getToken } from "@/lib/auth";
+import { formatINR, formatLocalDateTime, useIsMounted } from "@/lib/format";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 
-function formatTime(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("en-IN", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+const LOCATION_PING_THROTTLE_MS = 15_000;
+const POLL_INTERVAL_MS = 10_000;
+const HISTORY_PAGE_SIZE = 10;
+
+function driverStatusBadge(status: string): BadgeVariant {
+  switch (status) {
+    case "ONLINE":
+      return "success";
+    case "BUSY":
+      return "accent";
+    case "SUSPENDED":
+    case "PENDING_APPROVAL":
+      return "danger";
+    default:
+      return "neutral";
+  }
 }
 
 export default function DriverDashboardPage() {
   const router = useRouter();
+  const mounted = useIsMounted();
+  const { showToast } = useToast();
+
   const [profile, setProfile] = useState<DriverProfile | null>(null);
   const [activeOrders, setActiveOrders] = useState<DriverOrder[]>([]);
   const [pastOrders, setPastOrders] = useState<DriverOrder[]>([]);
+  const [pastPage, setPastPage] = useState(0);
+  const [pastTotalPages, setPastTotalPages] = useState(0);
+  const [pastFirst, setPastFirst] = useState(true);
+  const [pastLast, setPastLast] = useState(true);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -48,38 +82,62 @@ export default function DriverDashboardPage() {
 
   const [latInput, setLatInput] = useState("");
   const [lngInput, setLngInput] = useState("");
+  const [coordFieldErrors, setCoordFieldErrors] = useState<{ lat?: string; lng?: string }>({});
   const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [sharingStoppedByLogout, setSharingStoppedByLogout] = useState(false);
 
-  const loadAll = useCallback(async (silent = false) => {
-    if (!silent) {
-      setRefreshing(true);
+  const lastPingSentAtRef = useRef<number>(0);
+  const watchIdRef = useRef<number | null>(null);
+
+  const clearGeolocationWatch = useCallback(() => {
+    if (
+      watchIdRef.current !== null &&
+      typeof navigator !== "undefined" &&
+      navigator.geolocation?.clearWatch
+    ) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
     }
-    try {
-      const [prof, activePage, pastPage] = await Promise.all([
-        fetchDriverProfile(),
-        fetchDriverOrders(true, 0, 20),
-        fetchDriverOrders(false, 0, 20),
-      ]);
-      setProfile(prof);
-      setActiveOrders(activePage.content);
-      setPastOrders(pastPage.content);
-      if (prof.latitude != null && prof.longitude != null && latInput === "" && lngInput === "") {
-        setLatInput(String(prof.latitude));
-        setLngInput(String(prof.longitude));
-      }
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load driver dashboard");
-    } finally {
+  }, []);
+
+  const loadAll = useCallback(
+    async (silent = false, targetPastPage = pastPage) => {
       if (!silent) {
-        setRefreshing(false);
+        setRefreshing(true);
       }
-    }
-  }, [latInput, lngInput]);
+      try {
+        const [prof, activePage, pastRes] = await Promise.all([
+          fetchDriverProfile(),
+          fetchDriverOrders(true, 0, 20),
+          fetchDriverOrders(false, targetPastPage, HISTORY_PAGE_SIZE),
+        ]);
+        setProfile(prof);
+        setActiveOrders(activePage.content);
+        setPastOrders(pastRes.content);
+        setPastPage(pastRes.page);
+        setPastTotalPages(pastRes.totalPages);
+        setPastFirst(pastRes.first);
+        setPastLast(pastRes.last);
+        if (prof.latitude != null && prof.longitude != null) {
+          setLatInput((prev) => (prev === "" ? String(prof.latitude) : prev));
+          setLngInput((prev) => (prev === "" ? String(prof.longitude) : prev));
+        }
+        setError(null);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return;
+        setError(err instanceof Error ? err.message : "Failed to load driver dashboard");
+      } finally {
+        if (!silent) {
+          setRefreshing(false);
+        }
+      }
+    },
+    [pastPage],
+  );
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
+    if (!getToken()) {
       router.push("/login");
       return;
     }
@@ -88,22 +146,26 @@ export default function DriverDashboardPage() {
     Promise.all([
       fetchDriverProfile(),
       fetchDriverOrders(true, 0, 20),
-      fetchDriverOrders(false, 0, 20),
+      fetchDriverOrders(false, 0, HISTORY_PAGE_SIZE),
     ])
-      .then(([prof, activePage, pastPage]) => {
+      .then(([prof, activePage, pastRes]) => {
         if (cancelled) return;
         setProfile(prof);
         setActiveOrders(activePage.content);
-        setPastOrders(pastPage.content);
+        setPastOrders(pastRes.content);
+        setPastPage(pastRes.page);
+        setPastTotalPages(pastRes.totalPages);
+        setPastFirst(pastRes.first);
+        setPastLast(pastRes.last);
         if (prof.latitude != null && prof.longitude != null) {
           setLatInput(String(prof.latitude));
           setLngInput(String(prof.longitude));
         }
       })
       .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load driver dashboard");
-        }
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) return;
+        setError(err instanceof Error ? err.message : "Failed to load driver dashboard");
       })
       .finally(() => {
         if (!cancelled) {
@@ -116,13 +178,126 @@ export default function DriverDashboardPage() {
     };
   }, [router]);
 
+  // Stop location sharing on logout / token removal
+  useEffect(() => {
+    const handleAuthChange = () => {
+      if (!getToken()) {
+        clearGeolocationWatch();
+        setSharingStoppedByLogout(true);
+      }
+    };
+    window.addEventListener("auth-change", handleAuthChange);
+    window.addEventListener("storage", handleAuthChange);
+    return () => {
+      window.removeEventListener("auth-change", handleAuthChange);
+      window.removeEventListener("storage", handleAuthChange);
+    };
+  }, [clearGeolocationWatch]);
+
+  // 10s polling paused while tab is hidden
   useEffect(() => {
     if (!profile) return;
-    const intervalId = setInterval(() => {
-      void loadAll(true);
-    }, 10_000);
-    return () => clearInterval(intervalId);
-  }, [profile, loadAll]);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") {
+        void loadAll(true, pastPage);
+      }
+    }, POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void loadAll(true, pastPage);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [profile, pastPage, loadAll]);
+
+  const pushThrottledLocation = useCallback(async (lat: number, lng: number, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastPingSentAtRef.current < LOCATION_PING_THROTTLE_MS) {
+      return;
+    }
+    lastPingSentAtRef.current = now;
+    try {
+      const updated = await updateDriverLocation(lat, lng);
+      setProfile(updated);
+      setLatInput(String(lat));
+      setLngInput(String(lng));
+      setGeoError(null);
+      setLocationNotice("Location updated.");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setError(err instanceof Error ? err.message : "Failed to update location");
+    }
+  }, []);
+
+  // Automatic throttled geolocation sharing ONLY while ONLINE and page is open
+  useEffect(() => {
+    if (profile?.status !== "ONLINE" || !getToken() || sharingStoppedByLogout) {
+      clearGeolocationWatch();
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const onPosition = (pos: GeolocationPosition) => {
+      if (cancelled || document.visibilityState === "hidden") return;
+      void pushThrottledLocation(pos.coords.latitude, pos.coords.longitude, false);
+    };
+
+    const onGeoError = (err: GeolocationPositionError) => {
+      if (cancelled) return;
+      if (err.code === 1) {
+        setGeoError(
+          "Location permission was denied. Enable browser location or enter coordinates manually below.",
+        );
+      } else {
+        setGeoError(
+          `Geolocation unavailable (${err.message}). Enter coordinates manually below.`,
+        );
+      }
+    };
+
+    if (typeof navigator.geolocation.watchPosition === "function") {
+      watchIdRef.current = navigator.geolocation.watchPosition(onPosition, onGeoError, {
+        enableHighAccuracy: true,
+        maximumAge: LOCATION_PING_THROTTLE_MS,
+      });
+    } else if (typeof navigator.geolocation.getCurrentPosition === "function") {
+      navigator.geolocation.getCurrentPosition(onPosition, onGeoError, {
+        enableHighAccuracy: true,
+        timeout: 8000,
+      });
+    }
+
+    const periodicId = window.setInterval(() => {
+      if (
+        cancelled ||
+        document.visibilityState === "hidden" ||
+        typeof navigator.geolocation.getCurrentPosition !== "function"
+      ) {
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(onPosition, onGeoError, {
+        enableHighAccuracy: true,
+        timeout: 8000,
+      });
+    }, LOCATION_PING_THROTTLE_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(periodicId);
+      clearGeolocationWatch();
+    };
+  }, [profile?.status, sharingStoppedByLogout, pushThrottledLocation, clearGeolocationWatch]);
 
   const handleToggleOnline = async () => {
     if (!profile) return;
@@ -130,48 +305,49 @@ export default function DriverDashboardPage() {
     setBusyAction(true);
     try {
       const targetOnline = profile.status === "OFFLINE";
+      if (!targetOnline) {
+        clearGeolocationWatch();
+      } else {
+        setGeoError(null);
+        setSharingStoppedByLogout(false);
+      }
       const updated = await updateDriverAvailability(targetOnline);
       setProfile(updated);
-      await loadAll(true);
+      showToast({
+        variant: "info",
+        title: updated.status === "ONLINE" ? "You are now ONLINE" : "You are now OFFLINE",
+      });
+      await loadAll(true, pastPage);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
       setError(err instanceof Error ? err.message : "Failed to update availability");
     } finally {
       setBusyAction(false);
     }
   };
 
-  const submitCoordinates = async (lat: number, lng: number) => {
-    setError(null);
-    setLocationNotice(null);
-    setBusyAction(true);
-    try {
-      const updated = await updateDriverLocation(lat, lng);
-      setProfile(updated);
-      setLatInput(String(lat));
-      setLngInput(String(lng));
-      setLocationNotice("Location updated.");
-      await loadAll(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update location");
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleShareGps = () => {
+  const handleShareGpsOnce = () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setError("Browser geolocation is unavailable; enter coordinates manually below.");
+      setGeoError("Browser geolocation is unavailable; enter coordinates manually below.");
       return;
     }
-    setError(null);
+    setGeoError(null);
     setLocationNotice("Requesting browser GPS...");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        void submitCoordinates(pos.coords.latitude, pos.coords.longitude);
+        void pushThrottledLocation(pos.coords.latitude, pos.coords.longitude, true);
       },
-      (geoErr) => {
+      (err) => {
         setLocationNotice(null);
-        setError(`Geolocation unavailable (${geoErr.message}). Enter coordinates manually below.`);
+        if (err.code === 1) {
+          setGeoError(
+            "Location permission was denied. Enable browser location or enter coordinates manually below.",
+          );
+        } else {
+          setGeoError(
+            `Geolocation unavailable (${err.message}). Enter coordinates manually below.`,
+          );
+        }
       },
       { enableHighAccuracy: true, timeout: 8000 },
     );
@@ -179,13 +355,29 @@ export default function DriverDashboardPage() {
 
   const handleManualLocation = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCoordFieldErrors({});
+    setError(null);
     const lat = Number(latInput);
     const lng = Number(lngInput);
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
-      setError("Enter valid coordinates (lat -90..90, lng -180..180).");
+    const nextErrs: { lat?: string; lng?: string } = {};
+    if (latInput.trim() === "" || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+      nextErrs.lat = "Latitude must be between -90 and 90.";
+    }
+    if (lngInput.trim() === "" || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      nextErrs.lng = "Longitude must be between -180 and 180.";
+    }
+    if (nextErrs.lat || nextErrs.lng) {
+      setCoordFieldErrors(nextErrs);
       return;
     }
-    await submitCoordinates(lat, lng);
+
+    setBusyAction(true);
+    try {
+      await pushThrottledLocation(lat, lng, true);
+      await loadAll(true, pastPage);
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   const handlePickup = async (orderId: string) => {
@@ -193,8 +385,10 @@ export default function DriverDashboardPage() {
     setBusyAction(true);
     try {
       await pickupDriverOrder(orderId);
-      await loadAll(true);
+      showToast({ variant: "success", title: "Order marked as picked up" });
+      await loadAll(true, pastPage);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
       setError(err instanceof Error ? err.message : "Failed to pick up order");
     } finally {
       setBusyAction(false);
@@ -206,8 +400,10 @@ export default function DriverDashboardPage() {
     setBusyAction(true);
     try {
       await deliverDriverOrder(orderId);
-      await loadAll(true);
+      showToast({ variant: "success", title: "Order delivered!" });
+      await loadAll(true, pastPage);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
       setError(err instanceof Error ? err.message : "Failed to mark order delivered");
     } finally {
       setBusyAction(false);
@@ -216,18 +412,25 @@ export default function DriverDashboardPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-gray-50 p-8 flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-orange-600" />
+      <main className="mx-auto max-w-4xl space-y-5 px-4 py-8 sm:px-6">
+        <Skeleton className="h-28 w-full rounded-[var(--radius-xl)]" />
+        <Skeleton className="h-56 w-full rounded-[var(--radius-xl)]" />
       </main>
     );
   }
 
   if (!profile) {
     return (
-      <main className="min-h-screen bg-gray-50 px-4 py-8 sm:px-6">
-        <div className="mx-auto max-w-xl rounded-xl border bg-white p-8 text-center shadow-sm">
-          <p className="text-gray-700">{error || "Driver profile not found."}</p>
-        </div>
+      <main className="mx-auto max-w-xl px-4 py-12">
+        <ErrorState
+          title="Driver hub unavailable"
+          message={error || "Driver profile not found."}
+          action={
+            <Link href="/partner/driver" className={buttonVariants({ variant: "primary" })}>
+              Check Driver Application
+            </Link>
+          }
+        />
       </main>
     );
   }
@@ -235,223 +438,298 @@ export default function DriverDashboardPage() {
   const isOnline = profile.status === "ONLINE";
   const isBusy = profile.status === "BUSY";
   const canPingLocation = isOnline || isBusy;
+  const hasGeolocation = typeof navigator !== "undefined" && Boolean(navigator.geolocation);
+  const locationSharingActive =
+    isOnline && hasGeolocation && !geoError && !sharingStoppedByLogout;
 
   return (
-    <main className="min-h-screen bg-gray-50 px-4 py-8 sm:px-6">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <header className="flex flex-col gap-4 rounded-xl border bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <Bike className="h-6 w-6 text-orange-600" />
-              <h1 className="text-2xl font-bold text-gray-900">Driver Dashboard</h1>
+    <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <Card>
+        <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Bike className="h-6 w-6 text-[var(--accent)]" aria-hidden="true" />
+              <h1 className="text-2xl font-bold text-[var(--foreground)]">Driver Hub</h1>
+              <Badge variant={driverStatusBadge(profile.status)}>{profile.status}</Badge>
             </div>
-            <p className="mt-1 text-sm text-gray-600">
-              Status:{" "}
-              <span
-                className={`font-semibold ${
-                  isOnline
-                    ? "text-green-700"
-                    : isBusy
-                      ? "text-orange-700"
-                      : "text-gray-800"
-                }`}
-              >
-                {profile.status}
-              </span>{" "}
-              · Vehicle: {profile.vehicleType} ({profile.licenseNumber})
+            <p className="text-sm text-[var(--muted)]">
+              Vehicle: {profile.vehicleType} ({profile.licenseNumber})
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
-              onClick={() => void loadAll(false)}
+              onClick={() => void loadAll(false, pastPage)}
               disabled={refreshing}
             >
-              <RefreshCw className={`mr-1.5 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
               Refresh
             </Button>
             <Button
-              onClick={handleToggleOnline}
-              disabled={busyAction || isBusy || profile.status === "SUSPENDED" || profile.status === "PENDING_APPROVAL"}
+              onClick={() => void handleToggleOnline()}
+              disabled={
+                busyAction ||
+                isBusy ||
+                profile.status === "SUSPENDED" ||
+                profile.status === "PENDING_APPROVAL"
+              }
               variant={isOnline ? "outline" : "primary"}
             >
-              <Power className="mr-1.5 h-4 w-4" />
+              <Power className="h-4 w-4" aria-hidden="true" />
               {isOnline ? "Go Offline" : isBusy ? "Busy on Delivery" : "Go Online"}
             </Button>
           </div>
-        </header>
+        </CardContent>
+      </Card>
 
-        {error && (
-          <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            <AlertCircle className="h-4 w-4 flex-shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-[var(--radius-lg)] bg-[var(--danger-soft)] px-4 py-3 text-sm font-medium text-[var(--danger-soft-text)]"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
 
-        <section className="rounded-xl border bg-white p-6 shadow-sm space-y-4">
+      <Card>
+        <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-lg font-semibold text-gray-900">Live Location</h2>
-              <p className="text-sm text-gray-500">
-                Only your latest coordinate is stored. Required while ONLINE for nearest-driver dispatch.
-              </p>
+              <CardTitle>Live Location</CardTitle>
+              <CardDescription>
+                Only your latest coordinate is stored. Shared only while ONLINE and this page is
+                open (throttled to every 15s).
+              </CardDescription>
             </div>
             <Button
               type="button"
               variant="outline"
-              onClick={handleShareGps}
+              onClick={handleShareGpsOnce}
               disabled={busyAction || !canPingLocation}
             >
-              <LocateFixed className="mr-1.5 h-4 w-4" />
+              <LocateFixed className="h-4 w-4" aria-hidden="true" />
               Share My Location
             </Button>
           </div>
+        </CardHeader>
 
-          <div className="rounded-lg bg-gray-50 p-3 text-sm text-gray-700">
+        <CardContent className="space-y-4">
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--surface-muted)] px-4 py-3 text-sm"
+          >
+            <span className="inline-flex items-center gap-2 font-medium text-[var(--foreground)]">
+              <Radio
+                className={`h-4 w-4 ${
+                  locationSharingActive
+                    ? "text-[var(--success-soft-text)]"
+                    : "text-[var(--muted)]"
+                }`}
+                aria-hidden="true"
+              />
+              {isOnline && locationSharingActive
+                ? "Location sharing is on"
+                : isOnline
+                  ? "Location sharing is paused (manual coordinates available)"
+                  : "Location sharing is off (go ONLINE to share automatically)"}
+            </span>
             {profile.hasLocation && profile.latitude != null && profile.longitude != null ? (
-              <span>
-                Latest: <span className="font-mono">{profile.latitude.toFixed(6)}, {profile.longitude.toFixed(6)}</span>{" "}
-                · Updated {formatTime(profile.lastLocationAt)}
+              <span className="font-mono text-xs text-[var(--muted)]">
+                Latest: {profile.latitude.toFixed(6)}, {profile.longitude.toFixed(6)} · Updated{" "}
+                {formatLocalDateTime(profile.lastLocationAt, mounted)}
               </span>
             ) : (
-              <span>No location ping recorded yet.</span>
+              <span className="text-xs text-[var(--muted)]">No location ping recorded yet.</span>
             )}
           </div>
 
-          {locationNotice && (
-            <p className="text-sm font-medium text-green-700">{locationNotice}</p>
+          {geoError && (
+            <div
+              role="alert"
+              className="rounded-[var(--radius-md)] bg-[var(--warning-soft)] px-3 py-2 text-xs font-medium text-[var(--warning-soft-text)]"
+            >
+              {geoError}
+            </div>
           )}
 
-          <form onSubmit={handleManualLocation} className="grid gap-3 sm:grid-cols-3 sm:items-end">
-            <div>
-              <label htmlFor="driverLat" className="block text-xs font-medium text-gray-700">
-                Latitude
-              </label>
-              <input
-                id="driverLat"
-                type="number"
-                step="any"
-                required
-                value={latInput}
-                onChange={(e) => setLatInput(e.target.value)}
-                placeholder="12.9716"
-                className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-              />
-            </div>
-            <div>
-              <label htmlFor="driverLng" className="block text-xs font-medium text-gray-700">
-                Longitude
-              </label>
-              <input
-                id="driverLng"
-                type="number"
-                step="any"
-                required
-                value={lngInput}
-                onChange={(e) => setLngInput(e.target.value)}
-                placeholder="77.5946"
-                className="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
-              />
-            </div>
+          {locationNotice && !geoError && (
+            <p role="status" className="text-xs font-medium text-[var(--success-soft-text)]">
+              {locationNotice}
+            </p>
+          )}
+
+          <form
+            onSubmit={(e) => void handleManualLocation(e)}
+            className="grid gap-3 sm:grid-cols-3 sm:items-end"
+            noValidate
+          >
+            <Input
+              id="driverLat"
+              label="Latitude"
+              type="number"
+              step="any"
+              required
+              value={latInput}
+              onChange={(e) => setLatInput(e.target.value)}
+              placeholder="18.5204"
+              error={coordFieldErrors.lat}
+            />
+            <Input
+              id="driverLng"
+              label="Longitude"
+              type="number"
+              step="any"
+              required
+              value={lngInput}
+              onChange={(e) => setLngInput(e.target.value)}
+              placeholder="73.8567"
+              error={coordFieldErrors.lng}
+            />
             <Button type="submit" disabled={busyAction || !canPingLocation}>
               Update Location
             </Button>
           </form>
-        </section>
+        </CardContent>
+      </Card>
 
-        <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-gray-900">Active Delivery Job</h2>
-          {activeOrders.length === 0 ? (
-            <div className="rounded-xl border bg-white p-8 text-center shadow-sm">
-              <p className="text-sm text-gray-600">
-                No active delivery assigned right now. Stay ONLINE with a recent location ping to receive jobs.
-              </p>
-            </div>
-          ) : (
-            activeOrders.map((job) => (
-              <article key={job.orderId} className="rounded-xl border bg-white p-6 shadow-sm space-y-4">
+      <section aria-labelledby="driver-active-heading" className="space-y-3">
+        <h2 id="driver-active-heading" className="text-lg font-semibold text-[var(--foreground)]">
+          Active Delivery Job
+        </h2>
+        {activeOrders.length === 0 ? (
+          <EmptyState
+            icon={<Bike className="h-6 w-6" aria-hidden="true" />}
+            title="No active delivery assigned"
+            description="Stay ONLINE with a recent location ping to receive ready jobs."
+          />
+        ) : (
+          activeOrders.map((job) => (
+            <Card key={job.orderId}>
+              <CardContent className="space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="inline-flex rounded-full border border-orange-200 bg-orange-50 px-3 py-0.5 text-xs font-semibold text-orange-700">
-                      {job.deliveryStatus} · Order {job.orderStatus}
-                    </span>
-                    <p className="text-base font-semibold text-gray-900">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="accent">{job.deliveryStatus}</Badge>
+                      {job.orderStatus && <Badge variant="info">Order {job.orderStatus}</Badge>}
+                    </div>
+                    <p className="text-base font-semibold text-[var(--foreground)]">
                       Pickup: {job.restaurantName}
                     </p>
-                    <p className="text-sm text-gray-600 flex items-center gap-1.5">
-                      <MapPin className="h-3.5 w-3.5" />
-                      {job.restaurantAddress}
+                    <p className="flex items-center gap-1.5 text-sm text-[var(--muted)]">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{job.restaurantAddress}</span>
                     </p>
-                    <p className="pt-2 text-base font-semibold text-gray-900">
+                    <p className="pt-1 text-base font-semibold text-[var(--foreground)]">
                       Drop-off for {job.customerFirstName}
                     </p>
-                    <p className="text-sm text-gray-600 flex items-center gap-1.5">
-                      <MapPin className="h-3.5 w-3.5" />
-                      {job.deliveryAddress}
+                    <p className="flex items-center gap-1.5 text-sm text-[var(--muted)]">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{job.deliveryAddress}</span>
                     </p>
                   </div>
-                  <div className="text-right">
-                    <p className="text-xl font-bold text-gray-900">
-                      ₹{(job.totalAmountInCents / 100).toFixed(2)}
+                  <div className="text-left sm:text-right">
+                    <p className="text-xl font-bold text-[var(--foreground)]">
+                      {formatINR(job.totalAmountInCents)}
                     </p>
-                    <p className="text-xs text-gray-500">Assigned {formatTime(job.assignedAt)}</p>
+                    <p className="text-xs text-[var(--muted)]">
+                      Assigned {formatLocalDateTime(job.assignedAt, mounted)}
+                    </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
                   {job.deliveryStatus === "ASSIGNED" && (
-                    <Button onClick={() => void handlePickup(job.orderId)} disabled={busyAction}>
-                      <PackageCheck className="mr-1.5 h-4 w-4" />
+                    <Button
+                      onClick={() => void handlePickup(job.orderId)}
+                      isLoading={busyAction}
+                    >
+                      <PackageCheck className="h-4 w-4" aria-hidden="true" />
                       Mark Picked Up
                     </Button>
                   )}
                   {job.deliveryStatus === "PICKED_UP" && (
-                    <Button onClick={() => void handleDeliver(job.orderId)} disabled={busyAction}>
-                      <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                    <Button
+                      onClick={() => void handleDeliver(job.orderId)}
+                      isLoading={busyAction}
+                    >
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                       Mark Delivered
                     </Button>
                   )}
                 </div>
-              </article>
-            ))
-          )}
-        </section>
+              </CardContent>
+            </Card>
+          ))
+        )}
+      </section>
 
-        <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-gray-900">Completed Deliveries</h2>
-          {pastOrders.length === 0 ? (
-            <div className="rounded-xl border bg-white p-6 text-center text-sm text-gray-500 shadow-sm">
-              No completed deliveries yet.
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {pastOrders.map((job) => (
-                <div
-                  key={job.orderId}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-white px-5 py-4 shadow-sm"
-                >
-                  <div>
-                    <p className="font-medium text-gray-900">
+      <section aria-labelledby="driver-history-heading" className="space-y-3">
+        <h2 id="driver-history-heading" className="text-lg font-semibold text-[var(--foreground)]">
+          Completed Deliveries
+        </h2>
+        {pastOrders.length === 0 ? (
+          <EmptyState
+            title="No completed deliveries yet"
+            description="Finished deliveries will appear here with timestamps and totals."
+          />
+        ) : (
+          <div className="space-y-3">
+            {pastOrders.map((job) => (
+              <Card key={job.orderId}>
+                <CardContent className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[var(--foreground)]">
                       {job.restaurantName} → {job.customerFirstName}
                     </p>
-                    <p className="text-xs text-gray-500">
-                      {job.deliveryAddress} · Delivered {formatTime(job.deliveredAt)}
+                    <p className="text-xs text-[var(--muted)]">
+                      {job.deliveryAddress} · Delivered{" "}
+                      {formatLocalDateTime(job.deliveredAt, mounted)}
                     </p>
                   </div>
                   <div className="text-right">
-                    <span className="inline-flex rounded-full border border-green-200 bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-700">
-                      {job.deliveryStatus}
-                    </span>
-                    <p className="mt-1 text-sm font-semibold text-gray-900">
-                      ₹{(job.totalAmountInCents / 100).toFixed(2)}
+                    <Badge variant="success">{job.deliveryStatus}</Badge>
+                    <p className="mt-1 text-sm font-semibold text-[var(--foreground)]">
+                      {formatINR(job.totalAmountInCents)}
                     </p>
                   </div>
+                </CardContent>
+              </Card>
+            ))}
+
+            {pastTotalPages > 1 && (
+              <div className="flex items-center justify-between pt-2 text-xs text-[var(--muted)]">
+                <span>
+                  Page {pastPage + 1} of {pastTotalPages}
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pastFirst}
+                    onClick={() => void loadAll(false, Math.max(0, pastPage - 1))}
+                  >
+                    <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                    Previous
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pastLast}
+                    onClick={() => void loadAll(false, pastPage + 1)}
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                  </Button>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
     </main>
   );
 }
