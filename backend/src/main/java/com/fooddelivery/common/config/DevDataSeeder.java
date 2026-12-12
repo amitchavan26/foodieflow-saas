@@ -84,10 +84,10 @@ public class DevDataSeeder implements CommandLineRunner {
             r.setDescription("The best pizza in town!");
             r.setCuisine("Italian");
             r.setPhone("555-0199");
-            r.setAddressLine("123 Main St, Foodie City");
-            r.setLatitude(new BigDecimal("40.712800"));
-            r.setLongitude(new BigDecimal("-74.006000"));
-            r.setLocation(GEOMETRY_FACTORY.createPoint(new Coordinate(-74.006000, 40.712800)));
+            r.setAddressLine("123 FC Road, Pune");
+            r.setLatitude(new BigDecimal("18.520400"));
+            r.setLongitude(new BigDecimal("73.856700"));
+            r.setLocation(GEOMETRY_FACTORY.createPoint(new Coordinate(73.856700, 18.520400)));
             r.setStatus(RestaurantStatus.ACTIVE);
             r.setPrepTimeMinutes(30);
             r.setDeliveryRadiusMeters(5000);

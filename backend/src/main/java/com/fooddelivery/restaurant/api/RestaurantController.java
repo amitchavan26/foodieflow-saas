@@ -1,7 +1,6 @@
 package com.fooddelivery.restaurant.api;
 
-import com.fooddelivery.restaurant.domain.Restaurant;
-import com.fooddelivery.restaurant.domain.RestaurantStatus;
+import com.fooddelivery.common.persistence.AdminQueryUtils;
 import com.fooddelivery.restaurant.api.dto.PublicRestaurantDetailResponse;
 import com.fooddelivery.restaurant.api.dto.RestaurantResponse;
 import com.fooddelivery.restaurant.application.RestaurantManagementService;
@@ -15,8 +14,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/v1/restaurants")
@@ -37,26 +36,30 @@ public class RestaurantController {
     public List<RestaurantResponse> getRestaurants(
             @RequestParam(required = false) Double lat,
             @RequestParam(required = false) Double lng,
-            @RequestParam(defaultValue = "5000") Double radiusMeters) {
-        
-        // Validate coordinates if provided
+            @RequestParam(defaultValue = "5000") Double radiusMeters,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String cuisine
+    ) {
+        if ((lat == null) != (lng == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Both lat and lng must be provided together");
+        }
         if (lat != null && lng != null) {
             validateCoordinates(lat, lng, radiusMeters);
         }
 
-        List<Restaurant> restaurants;
+        String searchPattern = AdminQueryUtils.toEscapedSearchPattern(q);
+        String searchParam = searchPattern == null ? "" : searchPattern;
+        String cuisineParam = (cuisine == null || cuisine.isBlank())
+                ? ""
+                : cuisine.trim().toLowerCase(Locale.ROOT);
 
-        // If lat and lng are provided, use the geospatial query
-        if (lat != null && lng != null) {
-            restaurants = restaurantRepository.findNearbyRestaurants(lat, lng, radiusMeters);
-        } else {
-            // Fallback to all active, unpaused, non-deleted restaurants
-            restaurants = restaurantRepository.findByStatusAndPausedFalseAndDeletedAtIsNull(RestaurantStatus.ACTIVE);
-        }
+        List<RestaurantRepository.RestaurantSearchRow> rows = (lat != null && lng != null)
+                ? restaurantRepository.findNearbyFiltered(lat, lng, radiusMeters, searchParam, cuisineParam)
+                : restaurantRepository.findAllActiveFiltered(searchParam, cuisineParam);
 
-        return restaurants.stream()
-            .map(RestaurantResponse::fromEntity)
-            .collect(Collectors.toList());
+        return rows.stream()
+                .map(RestaurantResponse::fromSearchRow)
+                .toList();
     }
 
     @GetMapping("/{restaurantId}")

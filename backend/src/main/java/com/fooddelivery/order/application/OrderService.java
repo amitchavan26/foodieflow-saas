@@ -35,6 +35,7 @@ import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.api.dto.OrderResponse;
 import com.fooddelivery.order.api.dto.OwnerOrderResponse;
+import com.fooddelivery.order.api.dto.VerifyPaymentRequest;
 import com.fooddelivery.order.domain.Order;
 import com.fooddelivery.order.domain.OrderItem;
 import com.fooddelivery.order.domain.OrderPlacedEvent;
@@ -385,6 +386,33 @@ public class OrderService implements OrderPaymentService {
                 null
         ));
         return OrderResponse.fromEntity(saved);
+    }
+
+    @Transactional
+    public OrderResponse verifyCustomerPayment(UUID orderId, UUID customerUserId, VerifyPaymentRequest request) {
+        Order order = orderRepository.findByIdAndCustomerUserId(orderId, customerUserId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+
+        String pspOrderId = order.getPspOrderId();
+        if (pspOrderId == null || pspOrderId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Order has no Razorpay payment session");
+        }
+
+        String paymentId = request.razorpayPaymentId().trim();
+        String signature = request.razorpaySignature().trim();
+        if (!paymentGateway.verifyPaymentSignature(pspOrderId, paymentId, signature)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid payment signature");
+        }
+
+        markPaid(
+                order.getId(),
+                pspOrderId,
+                paymentId,
+                order.getTotalAmountInCents(),
+                SUPPORTED_CURRENCY
+        );
+        Order refreshed = orderRepository.findByIdAndCustomerUserId(orderId, customerUserId).orElseThrow();
+        return OrderResponse.fromEntity(refreshed);
     }
 
     @Override

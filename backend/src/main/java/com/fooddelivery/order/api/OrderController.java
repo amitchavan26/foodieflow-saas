@@ -24,6 +24,7 @@ import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.api.dto.OrderResponse;
 import com.fooddelivery.order.api.dto.PageResponse;
+import com.fooddelivery.order.api.dto.VerifyPaymentRequest;
 import com.fooddelivery.order.application.OrderService;
 import com.fooddelivery.order.application.OrderTrackingService;
 
@@ -66,6 +67,15 @@ public class OrderController {
     @PreAuthorize("isAuthenticated()")
     public OrderResponse getOrder(@PathVariable UUID orderId) {
         return orderService.getMyOrder(orderId, currentUserService.getCurrentUserId());
+    }
+
+    @PostMapping("/orders/{orderId}/verify-payment")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public OrderResponse verifyPayment(
+            @PathVariable UUID orderId,
+            @Valid @RequestBody VerifyPaymentRequest request
+    ) {
+        return orderService.verifyCustomerPayment(orderId, currentUserService.getCurrentUserId(), request);
     }
 
     @PostMapping("/orders/{orderId}/cancel")
