@@ -3,12 +3,14 @@ package com.fooddelivery.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -407,6 +409,10 @@ class NotificationIntegrationTest {
         assertThat(skippedRows).allMatch(r -> r.getStatus() == NotificationOutboxStatus.SKIPPED);
 
         // 4. Retries with exponential backoff, PII redaction in last_error, and max-attempts cap (5)
+        // Clear rows from earlier scenarios (e.g. Scenario 1's ORDER_PAID EMAIL) and reset spy so counts are isolated.
+        outboxRepository.deleteAll();
+        reset(emailSender);
+
         NotificationOutbox failing = new NotificationOutbox();
         failing.setEventId("RETRY_CAP_1");
         failing.setRecipientUserId(customerA.getId());
@@ -430,9 +436,12 @@ class NotificationIntegrationTest {
                 row.setNextAttemptAt(Instant.now().minusSeconds(1));
                 outboxRepository.saveAndFlush(row);
             }
-            outboxProcessor.processDueOutbox();
+            int processed = outboxProcessor.processDueOutbox();
+            assertThat(processed).isEqualTo(i <= 5 ? 1 : 0);
         }
+        verify(emailSender, times(5)).send(eq(failing.getId()), anyString(), anyString(), anyString(), anyString());
         verify(emailSender, times(5)).send(any(), anyString(), anyString(), anyString(), anyString());
+        verifyNoMoreInteractions(emailSender);
         NotificationOutbox capped = outboxRepository.findById(failing.getId()).orElseThrow();
         assertThat(capped.getStatus()).isEqualTo(NotificationOutboxStatus.FAILED);
         assertThat(capped.getAttempts()).isEqualTo(5);
