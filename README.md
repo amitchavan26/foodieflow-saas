@@ -24,12 +24,15 @@
     - `Paid GMV` (`gmvInCents`): `SUM(orders.total_amount_in_cents)` for orders created in `[from, to]` where `paid_at IS NOT NULL AND status <> 'CANCELLED'` (unpaid and cancelled orders are excluded).
     - `Refunded Total` (`refundedTotalInCents`): `SUM(refunds.amount_in_cents)` for refunds created in `[from, to]` where `status = 'PROCESSED'`; `PENDING` and `FAILED` refunds (such as simulated local webhook failures) are excluded until processed.
     - Console cards & breakdowns displayed on `/admin` Metrics tab: **Paid GMV**, **Refunded Total**, **Active Restaurants** (current non-deleted `ACTIVE`), **Online Drivers** (current `ONLINE`), **Busy Drivers** (current `BUSY`), **Orders by Status** (created within `[from, to]`), and **Users by Role** (current non-deleted users).
-- **Database schema migrations** — Flyway migrations `V1`–`V12` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
+- **Notifications & transactional outbox** — `com.fooddelivery.notification` (`notification_outbox` table via `V13`) listens `@TransactionalEventListener(AFTER_COMMIT)` to domain events in `com.fooddelivery.common.event` with unique `(event_id, channel, recipient_user_id)` idempotency. `IN_APP` rows are available immediately via `GET /api/v1/notifications`, `GET /api/v1/notifications/unread-count`, `POST /api/v1/notifications/{id}/read`, and `POST /api/v1/notifications/read-all` (strictly user-scoped, plain-text content without PII, size capped at 50) plus the Navbar Bell dropdown and `/notifications` inbox page. `EMAIL` (enabled by default for `ORDER_PAID`, `ORDER_DELIVERED`, `ORDER_REJECTED`, `RESTAURANT_REJECTED`, `ORDER_CANCELLED`, `REFUND_PROCESSED`, `REFUND_FAILED`) and `SMS` (off by default) are dispatched asynchronously via `FOR UPDATE SKIP LOCKED` with exponential backoff, max attempts (`app.notifications.max-attempts=5`), and retention purging (`30` days read/sent, `90` days max in-app).
+- **Database schema migrations** — Flyway migrations `V1`–`V13` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`).
 
 ### Planned
-- Notification module (email / SMS / push) and transactional outbox
+- Frontend visual polish & automated frontend unit/component test suite (Phase 7)
+- Final scripted end-to-end verification and production readiness docs (Phase 8)
 
 ### Known limitations
+- **Email & SMS notification providers**: `EmailSender` and `SmsSender` currently use logging-only implementations (`LoggingEmailSender` / `LoggingSmsSender`, selected via `app.notifications.{email,sms}.provider=log`) that mask recipient addresses and log no bodies. Enabling real external delivery requires adding provider SDKs/HTTP clients implementing `EmailSender`/`SmsSender` with provider API credentials, verified sender identities, and delivery-webhook/bounce handling.
 - `RESTAURANT_OWNER` and `DRIVER` accounts cannot place orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
 - There is no automatic driver decline or timeout flow; stuck `READY` or `OUT_FOR_DELIVERY` orders require manual admin resolution via `POST /api/v1/admin/orders/{id}/release-driver` (`READY` only) or `POST /api/v1/admin/orders/{id}/force-cancel` (any non-terminal order, including `OUT_FOR_DELIVERY`).
 - Admin JWT tokens have the same configurable lifetime (`app.jwt.expiration`, default 24h) as regular user tokens (account suspension still takes effect immediately via per-request DB status checks).
@@ -140,6 +143,7 @@ foodieflow-saas/
 | GET / POST | `/api/v1/admin/users/**` | Admin user search, suspend, activate |
 | GET / POST | `/api/v1/admin/orders/**` | Admin order monitor, detail, force-cancel, release-driver |
 | GET | `/api/v1/admin/{metrics,audit-logs}` | Windowed platform metrics and append-only audit logs |
+| GET / POST | `/api/v1/notifications/**` | Authenticated user in-app notifications, unread count, mark read / read-all |
 
 ## 💻 Running locally (Windows PowerShell)
 

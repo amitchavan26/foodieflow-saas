@@ -93,11 +93,13 @@ export default function Navbar() {
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("notifications-change", pollUnread);
 
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("notifications-change", pollUnread);
     };
   }, [token]);
 

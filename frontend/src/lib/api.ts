@@ -1144,17 +1144,25 @@ export async function fetchUnreadNotificationCount(): Promise<{ count: number }>
 }
 
 export async function markNotificationRead(id: string): Promise<NotificationItem> {
-  return requestJson<NotificationItem>(
+  const res = await requestJson<NotificationItem>(
     `/notifications/${id}/read`,
     { method: "POST" },
     "Failed to mark notification as read",
   );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("notifications-change"));
+  }
+  return res;
 }
 
 export async function markAllNotificationsRead(): Promise<{ updated: number }> {
-  return requestJson<{ updated: number }>(
+  const res = await requestJson<{ updated: number }>(
     "/notifications/read-all",
     { method: "POST" },
     "Failed to mark all notifications as read",
   );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("notifications-change"));
+  }
+  return res;
 }
