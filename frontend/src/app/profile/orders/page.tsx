@@ -1,109 +1,37 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Package,
-  Clock,
-  ChefHat,
-  Bike,
-  CheckCircle,
-  AlertCircle,
-  Loader2,
-  ChevronDown,
-  ChevronUp,
-  MapPin,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  type LucideIcon,
+  ChevronUp,
+  MapPin,
+  Package,
 } from "lucide-react";
 import {
   fetchMyOrders,
   type OrderHistory,
   type PaginatedOrdersResponse,
 } from "@/lib/api";
-import { getToken, removeToken } from "@/lib/auth";
-
-type StatusStyle = {
-  label: string;
-  color: string;
-  icon: LucideIcon;
-  bgColor: string;
-};
-
-const STATUS_CONFIG: Record<string, StatusStyle> = {
-  PENDING_PAYMENT: {
-    label: "Pending Payment",
-    color: "text-yellow-700",
-    icon: Clock,
-    bgColor: "bg-yellow-50 border-yellow-200",
-  },
-  PAID: {
-    label: "Payment Confirmed",
-    color: "text-blue-700",
-    icon: CheckCircle,
-    bgColor: "bg-blue-50 border-blue-200",
-  },
-  PENDING_ACCEPTANCE: {
-    label: "Awaiting Restaurant",
-    color: "text-amber-700",
-    icon: Clock,
-    bgColor: "bg-amber-50 border-amber-200",
-  },
-  ACCEPTED: {
-    label: "Accepted",
-    color: "text-indigo-700",
-    icon: CheckCircle,
-    bgColor: "bg-indigo-50 border-indigo-200",
-  },
-  PREPARING: {
-    label: "Preparing",
-    color: "text-orange-700",
-    icon: ChefHat,
-    bgColor: "bg-orange-50 border-orange-200",
-  },
-  READY: {
-    label: "Ready for Pickup",
-    color: "text-teal-700",
-    icon: Package,
-    bgColor: "bg-teal-50 border-teal-200",
-  },
-  OUT_FOR_DELIVERY: {
-    label: "Out for Delivery",
-    color: "text-purple-700",
-    icon: Bike,
-    bgColor: "bg-purple-50 border-purple-200",
-  },
-  DELIVERED: {
-    label: "Delivered",
-    color: "text-green-700",
-    icon: CheckCircle,
-    bgColor: "bg-green-50 border-green-200",
-  },
-  CANCELLED: {
-    label: "Cancelled",
-    color: "text-red-700",
-    icon: AlertCircle,
-    bgColor: "bg-red-50 border-red-200",
-  },
-};
-
-function getStatusConfig(status: string): StatusStyle {
-  return (
-    STATUS_CONFIG[status] ?? {
-      label: status || "Unknown",
-      color: "text-gray-700",
-      icon: Package,
-      bgColor: "bg-gray-50 border-gray-200",
-    }
-  );
-}
+import { getToken } from "@/lib/auth";
+import { formatINR, formatLocalDateTime, useIsMounted } from "@/lib/format";
+import { getOrderStatusMeta } from "@/lib/orderStatus";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const PAGE_SIZE = 20;
 
 export default function MyOrdersPage() {
   const router = useRouter();
+  const mounted = useIsMounted();
   const [orders, setOrders] = useState<OrderHistory[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
@@ -112,326 +40,243 @@ export default function MyOrdersPage() {
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
 
+  const loadOrders = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data: PaginatedOrdersResponse = await fetchMyOrders(currentPage, PAGE_SIZE);
+      setOrders(data.content);
+      setTotalPages(data.totalPages);
+      setTotalElements(data.totalElements);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load orders");
+    } finally {
+      setLoading(false);
+    }
+  }, [currentPage]);
+
   useEffect(() => {
     if (!getToken()) {
       router.push("/login");
       return;
     }
-
-    const loadOrders = async () => {
-      try {
-        const data: PaginatedOrdersResponse = await fetchMyOrders(
-          currentPage,
-          PAGE_SIZE,
-        );
-        setOrders(data.content);
-        setTotalPages(data.totalPages);
-        setTotalElements(data.totalElements);
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Something went wrong";
-        if (
-          message.toLowerCase().includes("401") ||
-          message.toLowerCase().includes("unauth")
-        ) {
-          removeToken();
-          router.push("/login");
-          return;
+    let cancelled = false;
+    void fetchMyOrders(currentPage, PAGE_SIZE)
+      .then((data: PaginatedOrdersResponse) => {
+        if (!cancelled) {
+          setOrders(data.content);
+          setTotalPages(data.totalPages);
+          setTotalElements(data.totalElements);
+          setError("");
         }
-        setError(message);
-      } finally {
-        setLoading(false);
-      }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load orders");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-
-    loadOrders();
   }, [router, currentPage]);
 
-  const totalSpent = orders.reduce((sum, order) => sum + order.totalInCents, 0);
-  const completedOrders = orders.filter((o) => o.status === "DELIVERED").length;
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
-
-  const goToPage = (page: number) => {
-    if (page >= 0 && page < totalPages) {
-      setCurrentPage(page);
-    }
-  };
-
-  if (loading) {
-    return (
-      <main className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-orange-600" />
-      </main>
-    );
-  }
+  const pageTotalPaise = orders.reduce((sum, order) => sum + order.totalInCents, 0);
+  const deliveredCount = orders.filter((o) => o.status === "DELIVERED").length;
 
   return (
-    <main className="min-h-screen bg-gray-50 py-8 px-4">
-      <div className="mx-auto max-w-4xl">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900">My Orders</h1>
-          <p className="mt-1 text-gray-600">
-            Track and review your order history
-          </p>
-        </div>
+    <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <header>
+        <h1 className="text-2xl font-bold text-[var(--foreground)] sm:text-3xl">
+          My Orders
+        </h1>
+        <p className="mt-1 text-sm text-[var(--muted)]">
+          Track live progress and review past orders.
+        </p>
+      </header>
 
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          <div className="rounded-xl bg-white p-6 shadow-sm border border-gray-100">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-orange-100">
-                <Package className="h-6 w-6 text-orange-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600">Total Orders</p>
-                <p className="text-2xl font-bold text-gray-900">
+      {loading ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Skeleton className="h-24 w-full rounded-[var(--radius-xl)]" />
+            <Skeleton className="h-24 w-full rounded-[var(--radius-xl)]" />
+            <Skeleton className="h-24 w-full rounded-[var(--radius-xl)]" />
+          </div>
+          <Skeleton className="h-36 w-full rounded-[var(--radius-xl)]" />
+        </div>
+      ) : error ? (
+        <ErrorState
+          title="Could not load order history"
+          message={error}
+          onRetry={() => void loadOrders()}
+        />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Card>
+              <CardContent>
+                <p className="text-xs font-medium text-[var(--muted)]">Total Orders</p>
+                <p className="mt-1 text-2xl font-bold text-[var(--foreground)]">
                   {totalElements}
                 </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-white p-6 shadow-sm border border-gray-100">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-green-100">
-                <CheckCircle className="h-6 w-6 text-green-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600">Delivered</p>
-                <p className="text-2xl font-bold text-gray-900">
-                  {completedOrders}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <p className="text-xs font-medium text-[var(--muted)]">
+                  Delivered (this page)
                 </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-white p-6 shadow-sm border border-gray-100">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-blue-100">
-                <Package className="h-6 w-6 text-blue-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600">Total Spent</p>
-                <p className="text-2xl font-bold text-gray-900">
-                  ₹{(totalSpent / 100).toFixed(2)}
+                <p className="mt-1 text-2xl font-bold text-[var(--foreground)]">
+                  {deliveredCount}
                 </p>
-              </div>
-            </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent>
+                <p className="text-xs font-medium text-[var(--muted)]">
+                  Spent (this page)
+                </p>
+                <p className="mt-1 text-2xl font-bold text-[var(--foreground)]">
+                  {formatINR(pageTotalPaise)}
+                </p>
+              </CardContent>
+            </Card>
           </div>
-        </div>
 
-        {/* Orders List */}
-        {error && (
-          <div className="mb-6 flex items-center rounded-lg bg-red-50 p-4 text-red-700 border border-red-200">
-            <AlertCircle className="mr-2 h-5 w-5" />
-            {error}
-          </div>
-        )}
-
-        {orders.length === 0 ? (
-          <div className="rounded-xl bg-white p-12 text-center shadow-sm border border-gray-100">
-            <Package className="mx-auto h-16 w-16 text-gray-300" />
-            <h3 className="mt-4 text-lg font-semibold text-gray-900">
-              No orders yet
-            </h3>
-            <p className="mt-2 text-gray-600">
-              Start exploring restaurants and place your first order!
-            </p>
-            <button
-              onClick={() => router.push("/")}
-              className="mt-6 rounded-lg bg-orange-600 px-6 py-2 font-semibold text-white hover:bg-orange-700 transition"
-            >
-              Browse Restaurants
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="space-y-4">
+          {orders.length === 0 ? (
+            <EmptyState
+              icon={<Package className="h-6 w-6" aria-hidden="true" />}
+              title="No orders yet"
+              description="Once you place an order, you can track it live and view receipts here."
+              action={
+                <Link href="/">
+                  <Button variant="primary">Browse restaurants</Button>
+                </Link>
+              }
+            />
+          ) : (
+            <div className="space-y-3">
               {orders.map((order) => {
-                const config = getStatusConfig(order.status);
-                const StatusIcon = config.icon;
+                const statusMeta = getOrderStatusMeta(order.status);
                 const isExpanded = expandedOrder === order.id;
 
                 return (
-                  <div
-                    key={order.id}
-                    className="rounded-xl bg-white shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition"
-                  >
-                    {/* Order Header */}
-                    <div className="p-6">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-3 mb-2">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${config.color} ${config.bgColor}`}
-                            >
-                              <StatusIcon className="h-3.5 w-3.5" />
-                              {config.label}
+                  <Card key={order.id}>
+                    <CardContent className="space-y-4">
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-sm font-semibold text-[var(--foreground)]">
+                              #{order.id.slice(0, 8)}
                             </span>
-                            <span className="text-xs text-gray-500 flex items-center gap-1">
-                              <Calendar className="h-3 w-3" />
-                              {formatDate(order.createdAt)}
+                            <Badge variant={statusMeta.tone}>{statusMeta.label}</Badge>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--muted)]">
+                            <span className="inline-flex items-center gap-1">
+                              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                              {formatLocalDateTime(order.createdAt, mounted)}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span className="line-clamp-1">{order.deliveryAddress}</span>
                             </span>
                           </div>
-                          <p className="text-sm text-gray-600 flex items-center gap-1.5">
-                            <MapPin className="h-3.5 w-3.5" />
-                            {order.deliveryAddress}
-                          </p>
-                          <p className="mt-1 text-xs text-gray-400 font-mono">
-                            Order #{order.id.substring(0, 8)}
-                          </p>
-                          {order.rejectionReason && (
-                            <p className="mt-1 text-xs font-medium text-red-700">
-                              Reason: {order.rejectionReason}
-                            </p>
-                          )}
-                          <button
-                            onClick={() =>
-                              router.push(`/orders/${order.id}/track`)
-                            }
-                            className="mt-2 text-sm font-medium text-orange-600 hover:text-orange-700"
-                          >
-                            Track order
-                          </button>
                         </div>
-                        <div className="text-right">
-                          <p className="text-2xl font-bold text-gray-900">
-                            ₹{(order.totalInCents / 100).toFixed(2)}
-                          </p>
-                          <p className="text-xs text-gray-500">
-                            {order.items.length} item
-                            {order.items.length !== 1 ? "s" : ""}
-                          </p>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="mr-2 text-base font-bold text-[var(--foreground)]">
+                            {formatINR(order.totalInCents)}
+                          </span>
+                          <Link href={`/orders/${order.id}/track`}>
+                            <Button variant="outline" size="sm">
+                              Track
+                            </Button>
+                          </Link>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedOrder(isExpanded ? null : order.id)
+                            }
+                          >
+                            {isExpanded ? (
+                              <>
+                                Hide
+                                <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                              </>
+                            ) : (
+                              <>
+                                Details
+                                <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                              </>
+                            )}
+                          </Button>
                         </div>
                       </div>
 
-                      {/* Expandable Items */}
-                      <button
-                        onClick={() =>
-                          setExpandedOrder(isExpanded ? null : order.id)
-                        }
-                        className="mt-4 flex w-full items-center justify-between rounded-lg bg-gray-50 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 transition"
-                      >
-                        <span>View order details</span>
-                        {isExpanded ? (
-                          <ChevronUp className="h-4 w-4" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4" />
-                        )}
-                      </button>
-
                       {isExpanded && (
-                        <div className="mt-4 rounded-lg border border-gray-200 overflow-hidden">
-                          <table className="w-full">
-                            <thead className="bg-gray-50">
-                              <tr>
-                                <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
-                                  Item
-                                </th>
-                                <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 uppercase">
-                                  Qty
-                                </th>
-                                <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">
-                                  Price
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-200">
-                              {order.items.map((item, idx) => (
-                                <tr key={idx}>
-                                  <td className="px-4 py-3 text-sm text-gray-900">
-                                    {item.name}
-                                  </td>
-                                  <td className="px-4 py-3 text-sm text-gray-600 text-center">
-                                    {item.quantity}
-                                  </td>
-                                  <td className="px-4 py-3 text-sm text-gray-900 text-right">
-                                    ₹{(item.priceInCents / 100).toFixed(2)}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3 text-sm">
+                          {order.rejectionReason && (
+                            <p className="rounded-[var(--radius-md)] bg-[var(--danger-soft)] px-3 py-2 text-xs font-medium text-[var(--danger-soft-text)]">
+                              Cancellation reason: {order.rejectionReason}
+                            </p>
+                          )}
+                          <ul className="space-y-1.5">
+                            {order.items.map((item, idx) => (
+                              <li
+                                key={`${order.id}-${idx}`}
+                                className="flex justify-between text-[var(--muted)]"
+                              >
+                                <span>
+                                  {item.quantity} × {item.name}
+                                </span>
+                                <span className="font-medium text-[var(--foreground)]">
+                                  {formatINR(item.priceInCents * item.quantity)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
                       )}
-                    </div>
-                  </div>
+                    </CardContent>
+                  </Card>
                 );
               })}
-            </div>
 
-            {/* Pagination Controls */}
-            {totalPages > 1 && (
-              <div className="mt-8 flex items-center justify-center gap-2">
-                <button
-                  onClick={() => goToPage(currentPage - 1)}
-                  disabled={currentPage === 0}
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition"
-                  aria-label="Previous page"
-                >
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-
-                <div className="flex items-center gap-1">
-                  {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
-                    let pageNum: number;
-                    if (totalPages <= 5) {
-                      pageNum = i;
-                    } else if (currentPage <= 2) {
-                      pageNum = i;
-                    } else if (currentPage >= totalPages - 3) {
-                      pageNum = totalPages - 5 + i;
-                    } else {
-                      pageNum = currentPage - 2 + i;
-                    }
-                    return (
-                      <button
-                        key={pageNum}
-                        onClick={() => goToPage(pageNum)}
-                        className={`flex h-10 w-10 items-center justify-center rounded-lg text-sm font-medium transition ${
-                          pageNum === currentPage
-                            ? "bg-orange-600 text-white"
-                            : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-300"
-                        }`}
-                      >
-                        {pageNum + 1}
-                      </button>
-                    );
-                  })}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between pt-2 text-sm text-[var(--muted)]">
+                  <span>
+                    Page {currentPage + 1} of {totalPages}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={currentPage === 0}
+                      onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                    >
+                      <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                      Previous
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={currentPage >= totalPages - 1}
+                      onClick={() => setCurrentPage((p) => p + 1)}
+                    >
+                      Next
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                  </div>
                 </div>
-
-                <button
-                  onClick={() => goToPage(currentPage + 1)}
-                  disabled={currentPage === totalPages - 1}
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-600 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition"
-                  aria-label="Next page"
-                >
-                  <ChevronRight className="h-5 w-5" />
-                </button>
-              </div>
-            )}
-
-            {/* Page Info */}
-            {totalPages > 0 && (
-              <p className="mt-4 text-center text-sm text-gray-500">
-                Showing page {currentPage + 1} of {totalPages} ({totalElements}{" "}
-                total orders)
-              </p>
-            )}
-          </>
-        )}
-      </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </main>
   );
 }

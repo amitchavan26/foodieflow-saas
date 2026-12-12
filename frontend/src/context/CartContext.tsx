@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useSyncExternalStore, ReactNode } from "react";
 
+export const MAX_CART_ITEM_QUANTITY = 100;
+
 export type CartItem = {
   id: string;
   name: string;
@@ -9,13 +11,23 @@ export type CartItem = {
   quantity: number;
 };
 
+export type AddCartItemResult = "added" | "conflict" | "max_quantity";
+
 type CartContextType = {
   restaurantId: string | null;
+  restaurantName: string | null;
   items: CartItem[];
-  addItem: (item: Omit<CartItem, "quantity">, restaurantId: string) => void;
+  addItem: (
+    item: Omit<CartItem, "quantity">,
+    restaurantId: string,
+    options?: { restaurantName?: string; replace?: boolean },
+  ) => AddCartItemResult;
+  decrementItem: (id: string) => void;
+  setItemQuantity: (id: string, quantity: number) => void;
   removeItem: (id: string) => void;
   clearCart: () => void;
   totalInCents: number;
+  totalQuantity: number;
 };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -24,10 +36,15 @@ const CART_EVENT = "foodieflow-cart-change";
 
 type PersistedCart = {
   restaurantId: string | null;
+  restaurantName: string | null;
   items: CartItem[];
 };
 
-const EMPTY_CART: PersistedCart = { restaurantId: null, items: [] };
+const EMPTY_CART: PersistedCart = {
+  restaurantId: null,
+  restaurantName: null,
+  items: [],
+};
 
 let cachedRaw: string | null | undefined;
 let cachedSnapshot: PersistedCart = EMPTY_CART;
@@ -37,13 +54,24 @@ function parseCart(raw: string | null): PersistedCart {
     return EMPTY_CART;
   }
   try {
-    const parsed = JSON.parse(raw) as PersistedCart | CartItem[];
+    const parsed = JSON.parse(raw) as Partial<PersistedCart> | CartItem[];
     if (Array.isArray(parsed)) {
-      return { restaurantId: null, items: parsed };
+      return { restaurantId: null, restaurantName: null, items: parsed };
     }
     return {
       restaurantId: parsed.restaurantId ?? null,
-      items: Array.isArray(parsed.items) ? parsed.items : [],
+      restaurantName: parsed.restaurantName ?? null,
+      items: Array.isArray(parsed.items)
+        ? parsed.items.filter(
+            (item) =>
+              item &&
+              typeof item.id === "string" &&
+              typeof item.name === "string" &&
+              typeof item.priceInCents === "number" &&
+              typeof item.quantity === "number" &&
+              item.quantity > 0,
+          )
+        : [],
     };
   } catch (e) {
     console.error("Failed to parse cart from localStorage", e);
@@ -52,6 +80,9 @@ function parseCart(raw: string | null): PersistedCart {
 }
 
 function getCartSnapshot(): PersistedCart {
+  if (typeof window === "undefined") {
+    return EMPTY_CART;
+  }
   const raw = localStorage.getItem(CART_KEY);
   if (raw === cachedRaw) {
     return cachedSnapshot;
@@ -75,6 +106,13 @@ function subscribeCart(callback: () => void) {
 }
 
 function persistCart(next: PersistedCart) {
+  if (next.items.length === 0) {
+    localStorage.removeItem(CART_KEY);
+    cachedRaw = null;
+    cachedSnapshot = EMPTY_CART;
+    window.dispatchEvent(new Event(CART_EVENT));
+    return;
+  }
   const json = JSON.stringify(next);
   localStorage.setItem(CART_KEY, json);
   cachedRaw = json;
@@ -82,22 +120,91 @@ function persistCart(next: PersistedCart) {
   window.dispatchEvent(new Event(CART_EVENT));
 }
 
-export function CartProvider({ children }: { children: ReactNode }) {
-  const cart = useSyncExternalStore(subscribeCart, getCartSnapshot, getCartServerSnapshot);
+export function resetCartCacheForTest() {
+  cachedRaw = undefined;
+  cachedSnapshot = EMPTY_CART;
+}
 
-  const addItem = (newItem: Omit<CartItem, "quantity">, nextRestaurantId: string) => {
+export function CartProvider({ children }: { children: ReactNode }) {
+  const cart = useSyncExternalStore(
+    subscribeCart,
+    getCartSnapshot,
+    getCartServerSnapshot,
+  );
+
+  const addItem: CartContextType["addItem"] = (
+    newItem,
+    nextRestaurantId,
+    options,
+  ) => {
     const current = getCartSnapshot();
-    if (current.restaurantId && current.restaurantId !== nextRestaurantId) {
-      persistCart({ restaurantId: nextRestaurantId, items: [{ ...newItem, quantity: 1 }] });
-      return;
+    const isDifferentRestaurant =
+      current.restaurantId !== null &&
+      current.restaurantId !== nextRestaurantId &&
+      current.items.length > 0;
+
+    if (isDifferentRestaurant && !options?.replace) {
+      return "conflict";
     }
+
+    if (isDifferentRestaurant && options?.replace) {
+      persistCart({
+        restaurantId: nextRestaurantId,
+        restaurantName: options.restaurantName ?? null,
+        items: [{ ...newItem, quantity: 1 }],
+      });
+      return "added";
+    }
+
     const existing = current.items.find((item) => item.id === newItem.id);
+    if (existing && existing.quantity >= MAX_CART_ITEM_QUANTITY) {
+      return "max_quantity";
+    }
+
     const nextItems = existing
       ? current.items.map((item) =>
-          item.id === newItem.id ? { ...item, quantity: item.quantity + 1 } : item
+          item.id === newItem.id
+            ? { ...item, quantity: Math.min(MAX_CART_ITEM_QUANTITY, item.quantity + 1) }
+            : item,
         )
       : [...current.items, { ...newItem, quantity: 1 }];
-    persistCart({ restaurantId: nextRestaurantId, items: nextItems });
+
+    persistCart({
+      restaurantId: nextRestaurantId,
+      restaurantName: options?.restaurantName ?? current.restaurantName ?? null,
+      items: nextItems,
+    });
+    return "added";
+  };
+
+  const decrementItem = (id: string) => {
+    const current = getCartSnapshot();
+    const nextItems = current.items
+      .map((item) =>
+        item.id === id ? { ...item, quantity: item.quantity - 1 } : item,
+      )
+      .filter((item) => item.quantity > 0);
+    persistCart({
+      restaurantId: nextItems.length === 0 ? null : current.restaurantId,
+      restaurantName: nextItems.length === 0 ? null : current.restaurantName,
+      items: nextItems,
+    });
+  };
+
+  const setItemQuantity = (id: string, quantity: number) => {
+    const current = getCartSnapshot();
+    const clamped = Math.max(0, Math.min(MAX_CART_ITEM_QUANTITY, Math.floor(quantity)));
+    const nextItems =
+      clamped === 0
+        ? current.items.filter((item) => item.id !== id)
+        : current.items.map((item) =>
+            item.id === id ? { ...item, quantity: clamped } : item,
+          );
+    persistCart({
+      restaurantId: nextItems.length === 0 ? null : current.restaurantId,
+      restaurantName: nextItems.length === 0 ? null : current.restaurantName,
+      items: nextItems,
+    });
   };
 
   const removeItem = (id: string) => {
@@ -105,6 +212,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     const nextItems = current.items.filter((item) => item.id !== id);
     persistCart({
       restaurantId: nextItems.length === 0 ? null : current.restaurantId,
+      restaurantName: nextItems.length === 0 ? null : current.restaurantName,
       items: nextItems,
     });
   };
@@ -118,18 +226,23 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const totalInCents = cart.items.reduce(
     (sum, item) => sum + item.priceInCents * item.quantity,
-    0
+    0,
   );
+  const totalQuantity = cart.items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
     <CartContext.Provider
       value={{
         restaurantId: cart.restaurantId,
+        restaurantName: cart.restaurantName,
         items: cart.items,
         addItem,
+        decrementItem,
+        setItemQuantity,
         removeItem,
         clearCart,
         totalInCents,
+        totalQuantity,
       }}
     >
       {children}

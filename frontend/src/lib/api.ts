@@ -1,19 +1,32 @@
 import { getToken, removeToken, setToken } from "@/lib/auth";
+import { emitToast } from "@/lib/toastEvents";
 
-function getApiBaseUrlEnv() {
-  const url = process.env.NEXT_PUBLIC_API_URL;
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function resolveApiBaseUrl(
+  url: string | undefined = process.env.NEXT_PUBLIC_API_URL,
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+): string {
   if (!url || url.trim() === "") {
-    if (process.env.NODE_ENV === "production") {
+    if (nodeEnv === "production") {
       throw new Error(
         "FATAL: NEXT_PUBLIC_API_URL environment variable is missing in production.",
       );
     }
     return "http://localhost:8081/api/v1";
   }
-  return url.replace(/\/$/, "");
+  return url.trim().replace(/\/$/, "");
 }
 
-const API_BASE_URL = getApiBaseUrlEnv();
+const API_BASE_URL = resolveApiBaseUrl();
 
 export type CreateOrderPayload = {
   deliveryAddress: string;
@@ -257,13 +270,18 @@ async function readError(response: Response, fallback: string) {
 
 function handleUnauthorized(): never {
   removeToken();
+  emitToast({
+    variant: "error",
+    title: "Session expired",
+    description: "Please sign in again to continue.",
+  });
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("auth-change"));
     if (!window.location.pathname.startsWith("/login")) {
       window.location.replace("/login");
     }
   }
-  throw new Error("Unauthorized");
+  throw new ApiError("Unauthorized", 401);
 }
 
 async function requestJson<T>(
@@ -284,7 +302,15 @@ async function requestJson<T>(
     handleUnauthorized();
   }
   if (!response.ok) {
-    throw new Error(await readError(response, fallbackError));
+    const message = await readError(response, fallbackError);
+    if (response.status === 403) {
+      emitToast({
+        variant: "error",
+        title: "Access denied",
+        description: message,
+      });
+    }
+    throw new ApiError(message, response.status);
   }
   if (response.status === 204) {
     return undefined as T;
@@ -300,24 +326,77 @@ export type RestaurantSummary = {
   prepTimeMinutes?: number;
   cuisine?: string | null;
   description?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  deliveryRadiusMeters?: number | null;
+  distanceMeters?: number | null;
+};
+
+export type RestaurantSearchParams = {
+  lat?: number;
+  lng?: number;
+  radiusMeters?: number;
+  q?: string;
+  cuisine?: string;
+};
+
+export type PublicRestaurantDetail = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  cuisine: string | null;
+  phone: string;
+  addressLine: string;
+  latitude: number | null;
+  longitude: number | null;
+  status: string;
+  prepTimeMinutes: number;
+  deliveryRadiusMeters: number;
+  openingHours: OpeningHour[];
+  categories: MenuCategory[];
+  menuItems: MenuItemDto[];
 };
 
 export async function fetchRestaurants(
-  lat?: number,
+  latOrOptions?: number | RestaurantSearchParams,
   lng?: number,
   radiusMeters: number = 5000,
 ): Promise<RestaurantSummary[]> {
+  const opts: RestaurantSearchParams =
+    typeof latOrOptions === "object" && latOrOptions !== null
+      ? latOrOptions
+      : { lat: latOrOptions, lng, radiusMeters };
+
   const params = new URLSearchParams();
-  if (lat !== undefined && lng !== undefined) {
-    params.append("lat", lat.toString());
-    params.append("lng", lng.toString());
-    params.append("radiusMeters", radiusMeters.toString());
+  if (opts.lat !== undefined && opts.lng !== undefined) {
+    params.append("lat", opts.lat.toString());
+    params.append("lng", opts.lng.toString());
+    params.append("radiusMeters", (opts.radiusMeters ?? 5000).toString());
+  }
+  const trimmedQ = opts.q?.trim();
+  if (trimmedQ && trimmedQ.length >= 2) {
+    params.append("q", trimmedQ);
+  }
+  const trimmedCuisine = opts.cuisine?.trim();
+  if (trimmedCuisine) {
+    params.append("cuisine", trimmedCuisine);
   }
   const query = params.toString();
   return requestJson<RestaurantSummary[]>(
     query ? `/restaurants?${query}` : "/restaurants",
     {},
     "Failed to fetch restaurants",
+  );
+}
+
+export async function fetchRestaurantDetail(
+  restaurantId: string,
+): Promise<PublicRestaurantDetail> {
+  return requestJson<PublicRestaurantDetail>(
+    `/restaurants/${restaurantId}`,
+    {},
+    "Failed to load restaurant",
   );
 }
 
@@ -340,6 +419,25 @@ export async function createOrder(
       body: JSON.stringify(payload),
     },
     "Failed to create order",
+  );
+}
+
+export type VerifyPaymentPayload = {
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+};
+
+export async function verifyOrderPayment(
+  orderId: string,
+  payload: VerifyPaymentPayload,
+): Promise<OrderHistory> {
+  return requestJson<OrderHistory>(
+    `/orders/${orderId}/verify-payment`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    "Payment verification failed",
   );
 }
 
