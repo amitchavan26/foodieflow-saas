@@ -54,6 +54,7 @@ import com.fooddelivery.delivery.infrastructure.DeliveryRepository;
 import com.fooddelivery.notification.application.EmailSender;
 import com.fooddelivery.notification.application.NotificationOutboxProcessor;
 import com.fooddelivery.notification.application.NotificationOutboxService;
+import com.fooddelivery.notification.application.NotificationProperties;
 import com.fooddelivery.notification.application.NotificationRetentionService;
 import com.fooddelivery.notification.domain.NotificationChannel;
 import com.fooddelivery.notification.domain.NotificationOutbox;
@@ -69,6 +70,7 @@ import com.fooddelivery.payment.infrastructure.RefundRepository;
 import com.fooddelivery.restaurant.api.dto.OnboardRestaurantRequest;
 import com.fooddelivery.restaurant.application.AdminRestaurantService;
 import com.fooddelivery.restaurant.application.RestaurantOnboardingService;
+import com.fooddelivery.restaurant.application.RestaurantOwnerQuery;
 import com.fooddelivery.restaurant.domain.MenuItem;
 import com.fooddelivery.restaurant.domain.Restaurant;
 import com.fooddelivery.restaurant.domain.RestaurantStatus;
@@ -104,6 +106,7 @@ class NotificationIntegrationTest {
     @Autowired private AdminRestaurantService adminRestaurantService;
     @Autowired private AdminUserService adminUserService;
     @Autowired private NotificationOutboxProcessor outboxProcessor;
+    @Autowired private NotificationProperties notificationProperties;
     @Autowired private NotificationRetentionService retentionService;
     @Autowired private ApplicationEventPublisher eventPublisher;
     @Autowired private PlatformTransactionManager transactionManager;
@@ -111,6 +114,7 @@ class NotificationIntegrationTest {
 
     @MockitoSpyBean private EmailSender emailSender;
     @MockitoSpyBean private NotificationOutboxService outboxService;
+    @MockitoSpyBean private RestaurantOwnerQuery restaurantOwnerQuery;
 
     private User admin;
     private User owner;
@@ -160,7 +164,7 @@ class NotificationIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        reset(emailSender, outboxService);
+        reset(emailSender, outboxService, restaurantOwnerQuery);
         cleanAll();
     }
 
@@ -354,19 +358,25 @@ class NotificationIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "notif-own@test.com", roles = {"RESTAURANT_OWNER"})
-    void listenerFailureAndBusinessRollback_behaviorAndExternalRetriesAndPurge() {
-        // 1. Listener exception must NEVER fail the business action
+    void listenerFailureAndBusinessRollback_behaviorAndExternalRetriesAndPurge() throws Exception {
+        // 1. Listener/port exception must NEVER fail HTTP 2xx or break the business action
         Order order = createPendingOrder(customerA.getId(), 20000L);
         orderPaymentService.markPaid(order.getId(), "rzp_ord_n2", "pay_n2", 20000L, "INR");
 
+        doThrow(new RuntimeException("Simulated notification lookup failure"))
+                .when(restaurantOwnerQuery).findRestaurantOwner(any());
         doThrow(new RuntimeException("Simulated notification DB failure"))
                 .when(outboxService).enqueue(any(), any(), any(), any(), any());
-        orderService.acceptOrder(restaurant.getId(), order.getId());
+
+        mockMvc.perform(post("/api/v1/owner/restaurants/" + restaurant.getId() + "/orders/" + order.getId() + "/accept")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"));
         assertThat(orderRepository.findById(order.getId()).orElseThrow().getStatus())
                 .isEqualTo(OrderStatus.ACCEPTED);
 
         // 2. Rolled-back transaction creates zero notifications
+        doCallRealMethod().when(restaurantOwnerQuery).findRestaurantOwner(any());
         doCallRealMethod().when(outboxService).enqueue(any(), any(), any(), any(), any());
         long countBeforeRollback = outboxRepository.count();
         TransactionTemplate rollbackTx = new TransactionTemplate(transactionManager);
@@ -377,14 +387,20 @@ class NotificationIntegrationTest {
         });
         assertThat(outboxRepository.count()).isEqualTo(countBeforeRollback);
 
-        // 3. Missing email -> EMAIL row marked SKIPPED
-        User noEmailUser = saveUser(" ", "No Email", null, User.UserRole.CUSTOMER);
-        outboxService.enqueue("NO_EMAIL_1", noEmailUser.getId(), "ORDER_PAID", "T", "B");
-        List<NotificationOutbox> noEmailRows = outboxRepository.findAll().stream()
-                .filter(n -> n.getRecipientUserId().equals(noEmailUser.getId()) && n.getChannel() == NotificationChannel.EMAIL)
+        // 3. Missing email or phone -> EMAIL/SMS rows marked SKIPPED
+        User noContactUser = saveUser(" ", "No Contact", null, User.UserRole.CUSTOMER);
+        notificationProperties.getSms().getEnabledTypes().add("ORDER_PAID");
+        try {
+            outboxService.enqueue("NO_CONTACT_1", noContactUser.getId(), "ORDER_PAID", "T", "B");
+        } finally {
+            notificationProperties.getSms().getEnabledTypes().remove("ORDER_PAID");
+        }
+        List<NotificationOutbox> skippedRows = outboxRepository.findAll().stream()
+                .filter(n -> n.getRecipientUserId().equals(noContactUser.getId())
+                        && (n.getChannel() == NotificationChannel.EMAIL || n.getChannel() == NotificationChannel.SMS))
                 .toList();
-        assertThat(noEmailRows).hasSize(1);
-        assertThat(noEmailRows.get(0).getStatus()).isEqualTo(NotificationOutboxStatus.SKIPPED);
+        assertThat(skippedRows).hasSize(2);
+        assertThat(skippedRows).allMatch(r -> r.getStatus() == NotificationOutboxStatus.SKIPPED);
 
         // 4. Retries with exponential backoff, PII redaction in last_error, and max-attempts cap (5)
         NotificationOutbox failing = new NotificationOutbox();

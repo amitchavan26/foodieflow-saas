@@ -43,126 +43,138 @@ public class NotificationEventListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderPaid(OrderPaidEvent event) {
-        String shortId = shortId(event.orderId());
-        String amount = formatRupees(event.totalAmountInCents());
-        RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
-        String restName = rest != null ? rest.restaurantName() : "Restaurant";
-        String firstName = firstNameOf(event.customerUserId(), "Customer");
+        isolate("OrderPaid", () -> {
+            String shortId = shortId(event.orderId());
+            String amount = formatRupees(event.totalAmountInCents());
+            RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
+            String restName = rest != null ? rest.restaurantName() : "Restaurant";
+            String firstName = firstNameOf(event.customerUserId(), "Customer");
 
-        safeEnqueue(
-                "ORDER_PAID:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_PAID",
-                "Order confirmed (#" + shortId + ")",
-                "Hi " + firstName + ", payment of Rs " + amount + " at " + restName + " is confirmed."
-        );
-
-        if (rest != null && rest.ownerUserId() != null) {
             safeEnqueue(
-                    "OWNER_NEW_ORDER:" + event.orderId(),
-                    rest.ownerUserId(),
-                    "OWNER_NEW_ORDER",
-                    "New paid order (#" + shortId + ")",
-                    "Order #" + shortId + " for Rs " + amount + " received at " + restName + "."
+                    "ORDER_PAID:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_PAID",
+                    "Order confirmed (#" + shortId + ")",
+                    "Hi " + firstName + ", payment of Rs " + amount + " at " + restName + " is confirmed."
             );
-        }
+
+            if (rest != null && rest.ownerUserId() != null) {
+                safeEnqueue(
+                        "OWNER_NEW_ORDER:" + event.orderId(),
+                        rest.ownerUserId(),
+                        "OWNER_NEW_ORDER",
+                        "New paid order (#" + shortId + ")",
+                        "Order #" + shortId + " for Rs " + amount + " received at " + restName + "."
+                );
+            }
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderAccepted(OrderAcceptedEvent event) {
-        String shortId = shortId(event.orderId());
-        String restName = restaurantNameOf(event.restaurantId());
-        safeEnqueue(
-                "ORDER_ACCEPTED:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_ACCEPTED",
-                "Order accepted (#" + shortId + ")",
-                restName + " accepted your order #" + shortId + "."
-        );
+        isolate("OrderAccepted", () -> {
+            String shortId = shortId(event.orderId());
+            String restName = restaurantNameOf(event.restaurantId());
+            safeEnqueue(
+                    "ORDER_ACCEPTED:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_ACCEPTED",
+                    "Order accepted (#" + shortId + ")",
+                    restName + " accepted your order #" + shortId + "."
+            );
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderPreparing(OrderPreparingEvent event) {
-        String shortId = shortId(event.orderId());
-        String restName = restaurantNameOf(event.restaurantId());
-        safeEnqueue(
-                "ORDER_PREPARING:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_PREPARING",
-                "Preparing order (#" + shortId + ")",
-                restName + " is preparing your order #" + shortId + "."
-        );
+        isolate("OrderPreparing", () -> {
+            String shortId = shortId(event.orderId());
+            String restName = restaurantNameOf(event.restaurantId());
+            safeEnqueue(
+                    "ORDER_PREPARING:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_PREPARING",
+                    "Preparing order (#" + shortId + ")",
+                    restName + " is preparing your order #" + shortId + "."
+            );
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderReady(OrderReadyEvent event) {
-        String shortId = shortId(event.orderId());
-        String restName = restaurantNameOf(event.restaurantId());
-        safeEnqueue(
-                "ORDER_READY:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_READY",
-                "Order ready (#" + shortId + ")",
-                "Your order #" + shortId + " at " + restName + " is ready for pickup."
-        );
+        isolate("OrderReady", () -> {
+            String shortId = shortId(event.orderId());
+            String restName = restaurantNameOf(event.restaurantId());
+            safeEnqueue(
+                    "ORDER_READY:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_READY",
+                    "Order ready (#" + shortId + ")",
+                    "Your order #" + shortId + " at " + restName + " is ready for pickup."
+            );
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderRejected(OrderRejectedEvent event) {
-        String shortId = shortId(event.orderId());
-        String restName = restaurantNameOf(event.restaurantId());
-        String reason = NotificationOutboxService.sanitizePlainText(event.reason(), 300);
-        String body = reason.isBlank()
-                ? restName + " could not accept your order #" + shortId + "."
-                : restName + " could not accept your order #" + shortId + ". Reason: " + reason + ".";
-        safeEnqueue(
-                "ORDER_REJECTED:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_REJECTED",
-                "Order rejected (#" + shortId + ")",
-                body
-        );
+        isolate("OrderRejected", () -> {
+            String shortId = shortId(event.orderId());
+            String restName = restaurantNameOf(event.restaurantId());
+            String reason = NotificationOutboxService.sanitizePlainText(event.reason(), 300);
+            String body = reason.isBlank()
+                    ? restName + " could not accept your order #" + shortId + "."
+                    : restName + " could not accept your order #" + shortId + ". Reason: " + reason + ".";
+            safeEnqueue(
+                    "ORDER_REJECTED:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_REJECTED",
+                    "Order rejected (#" + shortId + ")",
+                    body
+            );
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderCancelled(OrderCancelledEvent event) {
-        String shortId = shortId(event.orderId());
-        RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
-        String restName = rest != null ? rest.restaurantName() : "Restaurant";
-        String reason = NotificationOutboxService.sanitizePlainText(event.reason(), 300);
-        String custBody = event.cancelledByCustomer()
-                ? "Your order #" + shortId + " at " + restName + " has been cancelled."
-                : (reason.isBlank()
-                        ? "Order #" + shortId + " at " + restName + " was cancelled."
-                        : "Order #" + shortId + " at " + restName + " was cancelled. Reason: " + reason + ".");
+        isolate("OrderCancelled", () -> {
+            String shortId = shortId(event.orderId());
+            RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
+            String restName = rest != null ? rest.restaurantName() : "Restaurant";
+            String reason = NotificationOutboxService.sanitizePlainText(event.reason(), 300);
+            String custBody = event.cancelledByCustomer()
+                    ? "Your order #" + shortId + " at " + restName + " has been cancelled."
+                    : (reason.isBlank()
+                            ? "Order #" + shortId + " at " + restName + " was cancelled."
+                            : "Order #" + shortId + " at " + restName + " was cancelled. Reason: " + reason + ".");
 
-        safeEnqueue(
-                "ORDER_CANCELLED:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_CANCELLED",
-                "Order cancelled (#" + shortId + ")",
-                custBody
-        );
-
-        if (event.cancelledByCustomer() && rest != null && rest.ownerUserId() != null) {
             safeEnqueue(
-                    "OWNER_ORDER_CANCELLED:" + event.orderId(),
-                    rest.ownerUserId(),
-                    "OWNER_ORDER_CANCELLED",
-                    "Customer cancelled (#" + shortId + ")",
-                    "Order #" + shortId + " at " + restName + " was cancelled by the customer."
+                    "ORDER_CANCELLED:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_CANCELLED",
+                    "Order cancelled (#" + shortId + ")",
+                    custBody
             );
-        }
 
-        if (event.previousDriverUserId() != null) {
-            safeEnqueue(
-                    "DRIVER_ORDER_CANCELLED:" + event.orderId(),
-                    event.previousDriverUserId(),
-                    "DRIVER_ORDER_CANCELLED",
-                    "Assigned order cancelled (#" + shortId + ")",
-                    "Delivery for order #" + shortId + " was cancelled."
-            );
-        }
+            if (event.cancelledByCustomer() && rest != null && rest.ownerUserId() != null) {
+                safeEnqueue(
+                        "OWNER_ORDER_CANCELLED:" + event.orderId(),
+                        rest.ownerUserId(),
+                        "OWNER_ORDER_CANCELLED",
+                        "Customer cancelled (#" + shortId + ")",
+                        "Order #" + shortId + " at " + restName + " was cancelled by the customer."
+                );
+            }
+
+            if (event.previousDriverUserId() != null) {
+                safeEnqueue(
+                        "DRIVER_ORDER_CANCELLED:" + event.orderId(),
+                        event.previousDriverUserId(),
+                        "DRIVER_ORDER_CANCELLED",
+                        "Assigned order cancelled (#" + shortId + ")",
+                        "Delivery for order #" + shortId + " was cancelled."
+                );
+            }
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -183,77 +195,83 @@ public class NotificationEventListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onDriverAssigned(DriverAssignedEvent event) {
-        String shortId = shortId(event.orderId());
-        String driverLabel = (event.driverFirstName() != null && !event.driverFirstName().isBlank())
-                ? event.driverFirstName()
-                : "Your driver";
-        RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
-        String restName = rest != null ? rest.restaurantName() : "Restaurant";
-        long ts = event.occurredAt() != null ? event.occurredAt().toEpochMilli() : 0L;
-        String suffix = event.orderId() + ":" + event.driverUserId() + ":" + ts;
+        isolate("DriverAssigned", () -> {
+            String shortId = shortId(event.orderId());
+            String driverLabel = (event.driverFirstName() != null && !event.driverFirstName().isBlank())
+                    ? event.driverFirstName()
+                    : "Your driver";
+            RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
+            String restName = rest != null ? rest.restaurantName() : "Restaurant";
+            long ts = event.occurredAt() != null ? event.occurredAt().toEpochMilli() : 0L;
+            String suffix = event.orderId() + ":" + event.driverUserId() + ":" + ts;
 
-        safeEnqueue(
-                "DRIVER_ASSIGNED:" + suffix,
-                event.customerUserId(),
-                "DRIVER_ASSIGNED",
-                "Driver assigned (#" + shortId + ")",
-                driverLabel + " (" + event.vehicleType() + ") has been assigned to your order #" + shortId + "."
-        );
-
-        if (rest != null && rest.ownerUserId() != null) {
             safeEnqueue(
-                    "OWNER_DRIVER_ASSIGNED:" + suffix,
-                    rest.ownerUserId(),
-                    "OWNER_DRIVER_ASSIGNED",
+                    "DRIVER_ASSIGNED:" + suffix,
+                    event.customerUserId(),
+                    "DRIVER_ASSIGNED",
                     "Driver assigned (#" + shortId + ")",
-                    driverLabel + " is on the way to pick up order #" + shortId + "."
+                    driverLabel + " (" + event.vehicleType() + ") has been assigned to your order #" + shortId + "."
             );
-        }
 
-        safeEnqueue(
-                "DRIVER_JOB_ASSIGNED:" + suffix,
-                event.driverUserId(),
-                "DRIVER_JOB_ASSIGNED",
-                "New delivery assigned (#" + shortId + ")",
-                "Pick up order #" + shortId + " from " + restName + "."
-        );
+            if (rest != null && rest.ownerUserId() != null) {
+                safeEnqueue(
+                        "OWNER_DRIVER_ASSIGNED:" + suffix,
+                        rest.ownerUserId(),
+                        "OWNER_DRIVER_ASSIGNED",
+                        "Driver assigned (#" + shortId + ")",
+                        driverLabel + " is on the way to pick up order #" + shortId + "."
+                );
+            }
+
+            safeEnqueue(
+                    "DRIVER_JOB_ASSIGNED:" + suffix,
+                    event.driverUserId(),
+                    "DRIVER_JOB_ASSIGNED",
+                    "New delivery assigned (#" + shortId + ")",
+                    "Pick up order #" + shortId + " from " + restName + "."
+            );
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderPickedUp(OrderPickedUpEvent event) {
-        String shortId = shortId(event.orderId());
-        RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
+        isolate("OrderPickedUp", () -> {
+            String shortId = shortId(event.orderId());
+            RestaurantOwnerInfo rest = restaurantOwnerQuery.findRestaurantOwner(event.restaurantId()).orElse(null);
 
-        safeEnqueue(
-                "ORDER_PICKED_UP:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_PICKED_UP",
-                "Order picked up (#" + shortId + ")",
-                "Your order #" + shortId + " is out for delivery."
-        );
-
-        if (rest != null && rest.ownerUserId() != null) {
             safeEnqueue(
-                    "OWNER_ORDER_PICKED_UP:" + event.orderId(),
-                    rest.ownerUserId(),
-                    "OWNER_ORDER_PICKED_UP",
+                    "ORDER_PICKED_UP:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_PICKED_UP",
                     "Order picked up (#" + shortId + ")",
-                    "Order #" + shortId + " has been picked up by the driver."
+                    "Your order #" + shortId + " is out for delivery."
             );
-        }
+
+            if (rest != null && rest.ownerUserId() != null) {
+                safeEnqueue(
+                        "OWNER_ORDER_PICKED_UP:" + event.orderId(),
+                        rest.ownerUserId(),
+                        "OWNER_ORDER_PICKED_UP",
+                        "Order picked up (#" + shortId + ")",
+                        "Order #" + shortId + " has been picked up by the driver."
+                );
+            }
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderDelivered(OrderDeliveredEvent event) {
-        String shortId = shortId(event.orderId());
-        String firstName = firstNameOf(event.customerUserId(), "Customer");
-        safeEnqueue(
-                "ORDER_DELIVERED:" + event.orderId(),
-                event.customerUserId(),
-                "ORDER_DELIVERED",
-                "Order delivered (#" + shortId + ")",
-                "Hi " + firstName + ", your order #" + shortId + " was delivered. Enjoy your meal!"
-        );
+        isolate("OrderDelivered", () -> {
+            String shortId = shortId(event.orderId());
+            String firstName = firstNameOf(event.customerUserId(), "Customer");
+            safeEnqueue(
+                    "ORDER_DELIVERED:" + event.orderId(),
+                    event.customerUserId(),
+                    "ORDER_DELIVERED",
+                    "Order delivered (#" + shortId + ")",
+                    "Hi " + firstName + ", your order #" + shortId + " was delivered. Enjoy your meal!"
+            );
+        });
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -365,6 +383,14 @@ public class NotificationEventListener {
                 "Account suspended",
                 body
         );
+    }
+
+    private void isolate(String handlerName, Runnable block) {
+        try {
+            block.run();
+        } catch (Exception ex) {
+            log.warn("Notification listener {} failed after commit: {}", handlerName, ex.getClass().getSimpleName());
+        }
     }
 
     private void safeEnqueue(String eventId, UUID recipientUserId, String type, String title, String body) {
