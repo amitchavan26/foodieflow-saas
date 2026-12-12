@@ -63,6 +63,18 @@ public class DevDataSeeder implements CommandLineRunner {
         });
         log.info("Customer user created");
 
+        // 2b. Create dev-only admin user
+        userRepository.findByEmail("admin@test.com").orElseGet(() -> {
+            User u = new User();
+            u.setEmail("admin@test.com");
+            u.setPasswordHash(passwordEncoder.encode("password123"));
+            u.setFullName("Dev Admin");
+            u.setStatus(UserStatus.ACTIVE);
+            u.setRole(User.UserRole.ADMIN);
+            return userRepository.save(u);
+        });
+        log.info("Dev admin user ensured");
+
         // 3. Create test restaurant
         Restaurant restaurant = restaurantRepository.findBySlug("pizza-paradise").orElseGet(() -> {
             Restaurant r = new Restaurant();

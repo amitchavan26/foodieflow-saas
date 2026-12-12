@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import com.fooddelivery.common.event.OrderDriverReleasedEvent;
 import com.fooddelivery.common.event.OrderReadyEvent;
 
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,11 @@ public class DeliveryEventListener {
     @Order(Ordered.LOWEST_PRECEDENCE)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderReady(OrderReadyEvent event) {
+        dispatchService.dispatchOrder(event.orderId());
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onDriverReleased(OrderDriverReleasedEvent event) {
         dispatchService.dispatchOrder(event.orderId());
     }
 }

@@ -126,6 +126,12 @@ public class RestaurantManagementService {
     @Transactional
     public OwnerRestaurantResponse setPaused(UUID restaurantId, boolean paused) {
         Restaurant restaurant = accessService.requireOwnedRestaurant(restaurantId);
+        if (restaurant.getStatus() == RestaurantStatus.SUSPENDED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Suspended restaurant cannot be modified by owner"
+            );
+        }
         restaurant.setPaused(paused);
         Restaurant saved = restaurantRepository.save(restaurant);
         return OwnerRestaurantResponse.fromEntity(

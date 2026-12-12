@@ -21,7 +21,9 @@ public record OwnerRestaurantResponse(
         boolean paused,
         Integer prepTimeMinutes,
         Integer deliveryRadiusMeters,
-        List<OpeningHourDto> openingHours
+        List<OpeningHourDto> openingHours,
+        String rejectionReason,
+        String suspensionReason
 ) {
     public static OwnerRestaurantResponse fromEntity(Restaurant restaurant, List<OpeningHourDto> openingHours) {
         return new OwnerRestaurantResponse(
@@ -39,7 +41,9 @@ public record OwnerRestaurantResponse(
                 restaurant.isPaused(),
                 restaurant.getPrepTimeMinutes(),
                 restaurant.getDeliveryRadiusMeters(),
-                openingHours
+                openingHours,
+                restaurant.getRejectionReason(),
+                restaurant.getSuspensionReason()
         );
     }
 }

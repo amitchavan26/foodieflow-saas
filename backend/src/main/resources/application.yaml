@@ -34,6 +34,9 @@ app:
     retry-batch-size: ${DISPATCH_RETRY_BATCH_SIZE:20}
   scheduling:
     enabled: ${APP_SCHEDULING_ENABLED:true}
+  admin-bootstrap:
+    email: ${APP_ADMIN_BOOTSTRAP_EMAIL:}
+    password: ${APP_ADMIN_BOOTSTRAP_PASSWORD:}
   menu:
     # Maximum menu item price in paise (minor units). Default 500000 = Rs 5,000.
     max-item-price-cents: ${MAX_ITEM_PRICE_CENTS:500000}

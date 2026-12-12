@@ -75,5 +75,8 @@ tasks.withType<JavaExec> {
 
 tasks.withType<Test> {
     jvmArgs = listOf("-Duser.timezone=UTC")
+    // Prevent cached Spring Boot test contexts from exhausting Postgres max_connections (100).
+    systemProperty("spring.datasource.hikari.maximum-pool-size", "4")
+    systemProperty("spring.datasource.hikari.minimum-idle", "1")
 }
 

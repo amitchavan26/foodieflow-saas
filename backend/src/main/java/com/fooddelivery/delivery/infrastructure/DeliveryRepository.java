@@ -65,4 +65,32 @@ public interface DeliveryRepository extends JpaRepository<Delivery, UUID> {
             @Param("driverUserId") UUID driverUserId,
             @Param("now") Instant now
     );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Delivery d
+            SET d.status = com.fooddelivery.delivery.domain.DeliveryStatus.CANCELLED,
+                d.updatedAt = :now
+            WHERE d.orderId = :orderId
+              AND d.status IN (
+                  com.fooddelivery.delivery.domain.DeliveryStatus.ASSIGNED,
+                  com.fooddelivery.delivery.domain.DeliveryStatus.PICKED_UP
+              )
+            """)
+    int cancelActiveDelivery(
+            @Param("orderId") UUID orderId,
+            @Param("now") Instant now
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            DELETE FROM Delivery d
+            WHERE d.orderId = :orderId
+              AND d.driverUserId = :driverUserId
+              AND d.status = com.fooddelivery.delivery.domain.DeliveryStatus.ASSIGNED
+            """)
+    int deleteAssignedDeliveryIfStillAssigned(
+            @Param("orderId") UUID orderId,
+            @Param("driverUserId") UUID driverUserId
+    );
 }

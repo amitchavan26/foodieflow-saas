@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import com.fooddelivery.delivery.domain.DeliveryPartner;
+import com.fooddelivery.delivery.domain.DeliveryPartnerStatus;
 
 @Repository
 public interface DeliveryPartnerRepository extends JpaRepository<DeliveryPartner, UUID> {
@@ -22,6 +25,17 @@ public interface DeliveryPartnerRepository extends JpaRepository<DeliveryPartner
     boolean existsByUserId(UUID userId);
 
     List<DeliveryPartner> findByUserIdIn(Collection<UUID> userIds);
+
+    long countByStatus(DeliveryPartnerStatus status);
+
+    @Query("""
+            SELECT d FROM DeliveryPartner d
+            WHERE (:status IS NULL OR d.status = :status)
+            """)
+    Page<DeliveryPartner> findForAdmin(
+            @Param("status") DeliveryPartnerStatus status,
+            Pageable pageable
+    );
 
     @Query(value = """
             SELECT d.* FROM delivery_partners d

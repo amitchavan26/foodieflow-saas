@@ -50,6 +50,9 @@ public class DeliveryPartner extends BaseAuditedEntity {
     @Column(name = "available_since")
     private Instant availableSince;
 
+    @Column(name = "suspension_reason", length = 300)
+    private String suspensionReason;
+
     public void updateLocation(double latitude, double longitude, Instant now) {
         this.currentLocation = GEOMETRY_FACTORY.createPoint(new Coordinate(longitude, latitude));
         this.lastLocationAt = now != null ? now : Instant.now();

@@ -1,6 +1,8 @@
 package com.fooddelivery.order.application;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,13 +19,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.fooddelivery.common.audit.AdminAuditService;
 import com.fooddelivery.common.event.OrderAcceptedEvent;
 import com.fooddelivery.common.event.OrderCancelledEvent;
+import com.fooddelivery.common.event.OrderDriverReleasedEvent;
 import com.fooddelivery.common.event.OrderPreparingEvent;
 import com.fooddelivery.common.event.OrderReadyEvent;
 import com.fooddelivery.common.event.OrderRejectedEvent;
 import com.fooddelivery.common.event.RefundRequestedEvent;
+import com.fooddelivery.delivery.application.DeliveryAdminPort;
 import com.fooddelivery.delivery.application.DeliverySummaryPort;
+import com.fooddelivery.order.api.dto.AdminOrderResponse;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
 import com.fooddelivery.order.api.dto.OrderResponse;
@@ -37,6 +43,8 @@ import com.fooddelivery.payment.application.PaymentGateway;
 import com.fooddelivery.payment.application.RefundPort;
 import com.fooddelivery.restaurant.application.MenuCatalogQuery;
 import com.fooddelivery.restaurant.application.MenuCatalogQuery.CatalogItem;
+import com.fooddelivery.restaurant.application.RestaurantDispatchQuery;
+import com.fooddelivery.restaurant.application.RestaurantDispatchQuery.RestaurantDispatchInfo;
 import com.fooddelivery.restaurant.application.RestaurantOwnershipQuery;
 import com.fooddelivery.user.application.UserAccountPort;
 
@@ -56,6 +64,9 @@ public class OrderService implements OrderPaymentService {
     private final UserAccountPort userAccountPort;
     private final RefundPort refundPort;
     private final DeliverySummaryPort deliverySummaryPort;
+    private final DeliveryAdminPort deliveryAdminPort;
+    private final RestaurantDispatchQuery restaurantDispatchQuery;
+    private final AdminAuditService adminAuditService;
 
     private static final String SUPPORTED_CURRENCY = "INR";
 
@@ -457,6 +468,163 @@ public class OrderService implements OrderPaymentService {
         return OwnerOrderResponse.fromEntity(
                 order,
                 names.getOrDefault(order.getCustomerUserId(), "Customer")
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AdminOrderResponse> listAdminOrders(
+            OrderStatus status,
+            UUID restaurantId,
+            Instant from,
+            Instant to,
+            Pageable pageable
+    ) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before or equal to 'to'");
+        }
+        Instant effectiveFrom = from != null ? from : Instant.EPOCH;
+        Instant effectiveTo = to != null ? to : Instant.parse("2100-01-01T00:00:00Z");
+
+        Page<Order> page = orderRepository.findForAdmin(status, restaurantId, effectiveFrom, effectiveTo, pageable);
+        if (page.isEmpty()) {
+            return Page.empty(pageable);
+        }
+
+        List<UUID> orderIds = page.getContent().stream().map(Order::getId).toList();
+        Map<UUID, Order> ordersWithItems = orderRepository.findAllByIdInWithItems(orderIds).stream()
+                .collect(Collectors.toMap(Order::getId, Function.identity()));
+
+        Set<UUID> restaurantIds = page.getContent().stream().map(Order::getRestaurantId).collect(Collectors.toSet());
+        Map<UUID, RestaurantDispatchInfo> restaurants = restaurantDispatchQuery.findRestaurantsByIds(restaurantIds);
+
+        Set<UUID> customerIds = page.getContent().stream().map(Order::getCustomerUserId).collect(Collectors.toSet());
+        Map<UUID, String> customerNames = userAccountPort.findFirstNamesByIds(customerIds);
+
+        Map<UUID, DeliverySummaryPort.DeliverySummary> deliveries = deliverySummaryPort.findByOrderIds(orderIds);
+
+        return page.map(o -> toAdminOrderResponse(
+                ordersWithItems.getOrDefault(o.getId(), o),
+                restaurants,
+                customerNames,
+                deliveries
+        ));
+    }
+
+    @Transactional(readOnly = true)
+    public AdminOrderResponse getAdminOrder(UUID orderId) {
+        Order order = orderRepository.findByIdWithItems(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        Map<UUID, RestaurantDispatchInfo> restaurants = restaurantDispatchQuery
+                .findRestaurantsByIds(List.of(order.getRestaurantId()));
+        Map<UUID, String> customerNames = userAccountPort
+                .findFirstNamesByIds(List.of(order.getCustomerUserId()));
+        Map<UUID, DeliverySummaryPort.DeliverySummary> deliveries = deliverySummaryPort
+                .findByOrderIds(List.of(order.getId()));
+        return toAdminOrderResponse(order, restaurants, customerNames, deliveries);
+    }
+
+    @Transactional
+    public AdminOrderResponse adminForceCancel(UUID orderId, UUID actorUserId, String rawReason) {
+        String reason = rawReason == null ? "" : rawReason.trim();
+        if (reason.isEmpty() || reason.length() > 300) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reason must be between 1 and 300 characters");
+        }
+
+        Order existing = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        OrderStatus observed = existing.getStatus();
+        if (observed == OrderStatus.DELIVERED || observed == OrderStatus.CANCELLED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order cannot be force-cancelled in status " + observed
+            );
+        }
+
+        Instant now = Instant.now();
+        int updated = orderRepository.forceCancelIfInStatus(orderId, observed, reason, now);
+        if (updated == 0) {
+            Order current = orderRepository.findById(orderId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order could not be force-cancelled (status changed to " + current.getStatus() + ")"
+            );
+        }
+
+        Order saved = orderRepository.findByIdWithItems(orderId).orElseThrow();
+        boolean refundRequired = saved.getPaidAt() != null;
+        if (refundRequired) {
+            refundPort.createPendingRefund(saved.getId(), saved.getTotalAmountInCents(), reason);
+        }
+        deliveryAdminPort.cancelActiveDeliveryAndReleaseDriver(saved.getId(), saved.getDeliveryPartnerId(), now);
+        adminAuditService.record(actorUserId, "ORDER_FORCE_CANCEL", "ORDER", saved.getId(), reason);
+
+        eventPublisher.publishEvent(new OrderCancelledEvent(
+                saved.getId(),
+                saved.getRestaurantId(),
+                saved.getCustomerUserId(),
+                refundRequired,
+                saved.getTotalAmountInCents(),
+                saved.getPspPaymentId(),
+                reason,
+                now
+        ));
+
+        return getAdminOrder(saved.getId());
+    }
+
+    @Transactional
+    public AdminOrderResponse adminReleaseDriver(UUID orderId, UUID actorUserId, String rawReason) {
+        String reason = rawReason == null ? "" : rawReason.trim();
+        if (reason.isEmpty() || reason.length() > 300) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reason must be between 1 and 300 characters");
+        }
+
+        Order existing = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (existing.getStatus() != OrderStatus.READY || existing.getDeliveryPartnerId() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Driver can only be released on a READY order with an assigned driver"
+            );
+        }
+
+        UUID driverUserId = existing.getDeliveryPartnerId();
+        Instant now = Instant.now();
+        int updated = orderRepository.releaseDriverIfReadyAndAssigned(orderId, driverUserId, now);
+        if (updated == 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Order changed concurrently before driver could be released"
+            );
+        }
+
+        if (!deliveryAdminPort.releaseAssignedDriver(orderId, driverUserId, now)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Assigned delivery could not be released (already picked up or missing)"
+            );
+        }
+
+        adminAuditService.record(actorUserId, "ORDER_RELEASE_DRIVER", "ORDER", orderId, reason);
+        eventPublisher.publishEvent(new OrderDriverReleasedEvent(orderId, driverUserId, now));
+        return getAdminOrder(orderId);
+    }
+
+    private AdminOrderResponse toAdminOrderResponse(
+            Order order,
+            Map<UUID, RestaurantDispatchInfo> restaurants,
+            Map<UUID, String> customerNames,
+            Map<UUID, DeliverySummaryPort.DeliverySummary> deliveries
+    ) {
+        RestaurantDispatchInfo rest = restaurants.get(order.getRestaurantId());
+        DeliverySummaryPort.DeliverySummary deliv = deliveries.get(order.getId());
+        return AdminOrderResponse.fromEntity(
+                order,
+                rest != null ? rest.name() : "Restaurant",
+                customerNames.getOrDefault(order.getCustomerUserId(), "Customer"),
+                deliv != null ? deliv.driverFirstName() : null,
+                deliv != null ? deliv.deliveryStatus() : null
         );
     }
 }

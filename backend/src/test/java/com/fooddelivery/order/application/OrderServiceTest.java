@@ -23,7 +23,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.fooddelivery.common.audit.AdminAuditService;
 import com.fooddelivery.common.event.RefundRequestedEvent;
+import com.fooddelivery.delivery.application.DeliveryAdminPort;
 import com.fooddelivery.delivery.application.DeliverySummaryPort;
 import com.fooddelivery.order.api.dto.CreateOrderRequest;
 import com.fooddelivery.order.api.dto.CreateOrderResponse;
@@ -34,6 +36,7 @@ import com.fooddelivery.order.infrastructure.OrderRepository;
 import com.fooddelivery.payment.application.PaymentGateway;
 import com.fooddelivery.payment.application.RefundPort;
 import com.fooddelivery.restaurant.application.MenuCatalogQuery;
+import com.fooddelivery.restaurant.application.RestaurantDispatchQuery;
 import com.fooddelivery.restaurant.application.RestaurantOwnershipQuery;
 import com.fooddelivery.restaurant.domain.RestaurantStatus;
 import com.fooddelivery.user.application.UserAccountPort;
@@ -51,6 +54,9 @@ class OrderServiceTest {
     @Mock private UserAccountPort userAccountPort;
     @Mock private RefundPort refundPort;
     @Mock private DeliverySummaryPort deliverySummaryPort;
+    @Mock private DeliveryAdminPort deliveryAdminPort;
+    @Mock private RestaurantDispatchQuery restaurantDispatchQuery;
+    @Mock private AdminAuditService adminAuditService;
 
     @InjectMocks
     private OrderService orderService;

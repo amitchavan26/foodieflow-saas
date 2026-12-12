@@ -162,11 +162,12 @@ public class DriverService {
             }
 
             Instant now = Instant.now();
-            if (deliveryRepository.markPickedUpIfAssigned(orderId, driverUserId, now) != 1) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Order cannot be picked up in current state");
-            }
+            // Lock orders before deliveries to match adminForceCancel/adminReleaseDriver and prevent deadlocks.
             if (!orderDeliveryPort.markOutForDeliveryIfReady(orderId, driverUserId, now)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Order is not READY for pickup");
+            }
+            if (deliveryRepository.markPickedUpIfAssigned(orderId, driverUserId, now) != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Order cannot be picked up in current state");
             }
 
             DispatchableOrder order = orderDeliveryPort.findOrderForDispatch(orderId)
@@ -202,11 +203,12 @@ public class DriverService {
             }
 
             Instant now = Instant.now();
-            if (deliveryRepository.markDeliveredIfPickedUp(orderId, driverUserId, now) != 1) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Order cannot be delivered in current state");
-            }
+            // Lock orders before deliveries to keep a consistent table lock order across modules.
             if (!orderDeliveryPort.markDeliveredIfOutForDelivery(orderId, driverUserId, now)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Order is not OUT_FOR_DELIVERY");
+            }
+            if (deliveryRepository.markDeliveredIfPickedUp(orderId, driverUserId, now) != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Order cannot be delivered in current state");
             }
 
             deliveryPartnerRepository.markOnlineAfterDelivery(driverUserId, now);

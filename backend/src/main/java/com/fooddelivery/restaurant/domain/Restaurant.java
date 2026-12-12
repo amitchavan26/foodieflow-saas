@@ -74,6 +74,12 @@ public class Restaurant extends BaseAuditedEntity {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    @Column(name = "rejection_reason", length = 300)
+    private String rejectionReason;
+
+    @Column(name = "suspension_reason", length = 300)
+    private String suspensionReason;
+
     private static final GeometryFactory GEOMETRY_FACTORY = new GeometryFactory(new PrecisionModel(), 4326);
 
     /** Updates latitude/longitude and synchronizes the PostGIS SRID 4326 point (lng, lat). */

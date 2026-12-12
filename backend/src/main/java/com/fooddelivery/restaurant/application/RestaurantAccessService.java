@@ -11,6 +11,7 @@ import com.fooddelivery.common.security.CurrentUserService;
 import com.fooddelivery.restaurant.domain.MenuCategory;
 import com.fooddelivery.restaurant.domain.MenuItem;
 import com.fooddelivery.restaurant.domain.Restaurant;
+import com.fooddelivery.restaurant.domain.RestaurantStatus;
 import com.fooddelivery.restaurant.infrastructure.MenuCategoryRepository;
 import com.fooddelivery.restaurant.infrastructure.MenuItemRepository;
 import com.fooddelivery.restaurant.infrastructure.RestaurantRepository;
@@ -33,14 +34,15 @@ public class RestaurantAccessService {
     @Transactional(readOnly = true)
     public Restaurant requireMyOwnedRestaurant() {
         UUID userId = currentUserService.getCurrentUserId();
-        return restaurantRepository.findByOwnerUserIdAndDeletedAtIsNull(userId)
+        return restaurantRepository.findByOwnerUserIdAndDeletedAtIsNullAndStatusNot(userId, RestaurantStatus.REJECTED)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Restaurant not found"));
     }
 
     @Transactional(readOnly = true)
     public Restaurant requireOwnedRestaurant(UUID restaurantId) {
         UUID userId = currentUserService.getCurrentUserId();
-        return restaurantRepository.findByIdAndOwnerUserIdAndDeletedAtIsNull(restaurantId, userId)
+        return restaurantRepository.findByIdAndOwnerUserIdAndDeletedAtIsNullAndStatusNot(
+                        restaurantId, userId, RestaurantStatus.REJECTED)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Restaurant not found"));
     }
 

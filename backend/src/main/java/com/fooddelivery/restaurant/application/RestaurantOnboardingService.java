@@ -30,7 +30,7 @@ public class RestaurantOnboardingService {
 
     @Transactional
     public OwnerRestaurantResponse apply(UUID customerUserId, OnboardRestaurantRequest request) {
-        if (restaurantRepository.existsByOwnerUserIdAndDeletedAtIsNull(customerUserId)) {
+        if (restaurantRepository.existsByOwnerUserIdAndDeletedAtIsNullAndStatusNot(customerUserId, RestaurantStatus.REJECTED)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "You already have an existing restaurant application or storefront"
@@ -70,7 +70,7 @@ public class RestaurantOnboardingService {
 
     @Transactional(readOnly = true)
     public OwnerRestaurantResponse getMyApplication(UUID userId) {
-        Restaurant restaurant = restaurantRepository.findByOwnerUserIdAndDeletedAtIsNull(userId)
+        Restaurant restaurant = restaurantRepository.findFirstByOwnerUserIdAndDeletedAtIsNullOrderByCreatedAtDesc(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No restaurant application found"));
         List<OpeningHourDto> hours = openingHoursService.listForRestaurant(restaurant.getId());
         return OwnerRestaurantResponse.fromEntity(restaurant, hours);
