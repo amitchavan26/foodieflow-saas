@@ -300,9 +300,9 @@ export default function Home() {
 
         <form
           onSubmit={handleSearchSubmit}
-          className="mt-5 grid gap-3 border-t border-[var(--border-subtle)] pt-5 md:grid-cols-12 md:items-end"
+          className="mt-5 grid gap-3 border-t border-[var(--border-subtle)] pt-5 sm:grid-cols-2 lg:grid-cols-12 lg:items-end"
         >
-          <div className="md:col-span-5">
+          <div className="sm:col-span-2 lg:col-span-5">
             <Input
               label="Search restaurants"
               type="search"
@@ -323,7 +323,7 @@ export default function Home() {
             />
           </div>
 
-          <div className="md:col-span-3">
+          <div className="lg:col-span-3">
             <Input
               label="Cuisine"
               placeholder="All cuisines (e.g. Italian)"
@@ -338,7 +338,7 @@ export default function Home() {
             />
           </div>
 
-          <div className="md:col-span-2">
+          <div className="lg:col-span-2">
             <Select
               label="Radius"
               value={String(radiusMeters)}
@@ -353,11 +353,11 @@ export default function Home() {
             </Select>
           </div>
 
-          <div className="flex gap-2 md:col-span-2">
+          <div className="flex gap-2 sm:col-span-2 lg:col-span-2">
             <Button
               type="submit"
               variant="primary"
-              className="flex-1"
+              className="flex-1 whitespace-nowrap"
               disabled={shortQueryWarning}
             >
               <Search className="h-4 w-4" aria-hidden="true" />
@@ -422,7 +422,7 @@ export default function Home() {
             )}
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2">
             {restaurants.map((restaurant) => {
               const distanceLabel = formatDistanceMeters(restaurant.distanceMeters);
               return (

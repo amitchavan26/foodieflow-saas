@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
-import { render } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { act, render } from "@testing-library/react";
 import { CartProvider, resetCartCacheForTest, useCart } from "@/context/CartContext";
 import Navbar from "@/components/Navbar";
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/",
+  usePathname: () => "/notifications",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
@@ -49,14 +50,54 @@ describe("Hydration safety", () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it("Navbar SSR renders logged-out links without hydration errors even with token in localStorage", () => {
+  it("Navbar SSR HTML hydrates cleanly with populated cart and JWT in localStorage", async () => {
     localStorage.setItem("foodieflow_jwt", "tok");
-    const ssrMarkup = renderToString(
+    localStorage.setItem(
+      "foodieflow-cart",
+      JSON.stringify({
+        restaurantId: "rest-1",
+        restaurantName: "Pizza Paradise",
+        items: [{ id: "i1", name: "Margherita", priceInCents: 49900, quantity: 1 }],
+      }),
+    );
+    resetCartCacheForTest();
+
+    // SSR output never includes localStorage-backed cart badge or unread bell
+    const ssrHtml = renderToString(
       <CartProvider>
         <Navbar />
       </CartProvider>,
     );
-    expect(ssrMarkup).toContain("Sign in");
-    expect(ssrMarkup).not.toContain("unread-badge");
+    expect(ssrHtml).toContain("Sign in");
+    expect(ssrHtml).not.toContain("Open cart with");
+
+    const container = document.createElement("div");
+    container.innerHTML = ssrHtml;
+    document.body.appendChild(container);
+
+    const recoverableErrors: unknown[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const root = await act(async () =>
+      hydrateRoot(
+        container,
+        <CartProvider>
+          <Navbar />
+        </CartProvider>,
+        {
+          onRecoverableError: (err) => {
+            recoverableErrors.push(err);
+          },
+        },
+      ),
+    );
+
+    expect(recoverableErrors).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
   });
 });

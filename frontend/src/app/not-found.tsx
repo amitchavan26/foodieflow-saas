@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Compass } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 
 export default function NotFoundPage() {
   return (
@@ -11,8 +11,8 @@ export default function NotFoundPage() {
         title="Page not found"
         description="The restaurant, order, or page you requested could not be found."
         action={
-          <Link href="/">
-            <Button variant="primary">Browse restaurants</Button>
+          <Link href="/" className={buttonVariants({ variant: "primary" })}>
+            Browse restaurants
           </Link>
         }
       />

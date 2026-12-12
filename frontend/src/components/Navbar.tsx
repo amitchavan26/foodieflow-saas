@@ -75,11 +75,23 @@ type OpenMenuKind = "bell" | "profile" | "mobile" | null;
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const isLoggedIn = useSyncExternalStore(
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) setHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const authStoreValue = useSyncExternalStore(
     subscribeAuth,
     getAuthSnapshot,
     getAuthServerSnapshot,
   );
+  const isLoggedIn = hydrated && authStoreValue;
   const { restaurantId, totalQuantity } = useCart();
 
   const [me, setMe] = useState<UserMeResponse | null>(null);
@@ -286,7 +298,7 @@ export default function Navbar() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {restaurantId && totalQuantity > 0 && (
+          {hydrated && restaurantId && totalQuantity > 0 && (
             <Link
               href={`/restaurants/${restaurantId}`}
               aria-label={`Open cart with ${totalQuantity} items`}

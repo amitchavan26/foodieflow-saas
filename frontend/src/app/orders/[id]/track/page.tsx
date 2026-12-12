@@ -31,7 +31,7 @@ import {
   ORDER_TIMELINE_STEPS,
 } from "@/lib/orderStatus";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -317,8 +317,11 @@ function TrackOrderContent() {
           message={error}
           onRetry={() => setReconnectTick((t) => t + 1)}
           action={
-            <Link href="/profile/orders">
-              <Button variant="outline">Back to orders</Button>
+            <Link
+              href="/profile/orders"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Back to orders
             </Link>
           }
         />
@@ -367,7 +370,7 @@ function TrackOrderContent() {
                 </Button>
               </>
             ) : (
-              <span>Connecting...</span>
+              <span>Establishing live connection...</span>
             )}
           </div>
         )}

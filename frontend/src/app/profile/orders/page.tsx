@@ -21,7 +21,7 @@ import { getToken } from "@/lib/auth";
 import { formatINR, formatLocalDateTime, useIsMounted } from "@/lib/format";
 import { getOrderStatusMeta } from "@/lib/orderStatus";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -151,8 +151,8 @@ export default function MyOrdersPage() {
               title="No orders yet"
               description="Once you place an order, you can track it live and view receipts here."
               action={
-                <Link href="/">
-                  <Button variant="primary">Browse restaurants</Button>
+                <Link href="/" className={buttonVariants({ variant: "primary" })}>
+                  Browse restaurants
                 </Link>
               }
             />
@@ -189,10 +189,11 @@ export default function MyOrdersPage() {
                           <span className="mr-2 text-base font-bold text-[var(--foreground)]">
                             {formatINR(order.totalInCents)}
                           </span>
-                          <Link href={`/orders/${order.id}/track`}>
-                            <Button variant="outline" size="sm">
-                              Track
-                            </Button>
+                          <Link
+                            href={`/orders/${order.id}/track`}
+                            className={buttonVariants({ variant: "outline", size: "sm" })}
+                          >
+                            Track
                           </Link>
                           <Button
                             variant="ghost"

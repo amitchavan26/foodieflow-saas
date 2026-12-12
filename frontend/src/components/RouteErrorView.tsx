@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ErrorState } from "@/components/ui/error-state";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 
 export function RouteErrorView({
   error,
@@ -20,8 +20,8 @@ export function RouteErrorView({
         message={error.message || "An unexpected error occurred while loading this page."}
         onRetry={reset}
         action={
-          <Link href="/">
-            <Button variant="outline">Back to Home</Button>
+          <Link href="/" className={buttonVariants({ variant: "outline" })}>
+            Back to Home
           </Link>
         }
       />

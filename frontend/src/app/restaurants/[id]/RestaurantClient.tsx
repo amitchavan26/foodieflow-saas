@@ -31,7 +31,7 @@ import {
 } from "@/lib/format";
 import RazorpayCheckout from "@/components/RazorpayCheckout";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -266,8 +266,8 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
           message={loadError ?? "Restaurant is currently unavailable."}
           onRetry={() => void loadRestaurant()}
           action={
-            <Link href="/">
-              <Button variant="outline">Back to Restaurants</Button>
+            <Link href="/" className={buttonVariants({ variant: "outline" })}>
+              Back to Restaurants
             </Link>
           }
         />
@@ -489,11 +489,11 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
               )}
             </div>
 
-            {restaurant.openingHours.length > 0 && (
-              <div className="pt-2">
-                <p className="text-xs font-semibold text-[var(--foreground)]">
-                  Opening hours (informational)
-                </p>
+            <div className="pt-2">
+              <p className="text-xs font-semibold text-[var(--foreground)]">
+                Opening hours (informational)
+              </p>
+              {restaurant.openingHours.length > 0 ? (
                 <div className="mt-1.5 flex flex-wrap gap-2">
                   {restaurant.openingHours.map((slot) => (
                     <span
@@ -507,11 +507,15 @@ export default function RestaurantClient({ restaurantId }: { restaurantId: strin
                     </span>
                   ))}
                 </div>
-                <p className="mt-1 text-[11px] text-[var(--muted)]">
-                  Hours shown above are informational and do not restrict placing orders.
+              ) : (
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  Opening hours not listed by this restaurant.
                 </p>
-              </div>
-            )}
+              )}
+              <p className="mt-1 text-[11px] text-[var(--muted)]">
+                Hours shown above are informational and do not restrict placing orders.
+              </p>
+            </div>
           </div>
         </div>
       </section>
