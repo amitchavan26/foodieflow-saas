@@ -32,7 +32,7 @@ import {
 } from "@/lib/orderStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -380,7 +380,7 @@ function TrackOrderContent() {
         <CardHeader className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <CardTitle className="text-xl">Order Tracking</CardTitle>
+              <h1 className="text-xl font-semibold text-[var(--foreground)]">Order Tracking</h1>
               <Badge variant={statusMeta.tone}>{statusMeta.label}</Badge>
             </div>
             <p className="font-mono text-xs text-[var(--muted)]">Order #{orderId}</p>

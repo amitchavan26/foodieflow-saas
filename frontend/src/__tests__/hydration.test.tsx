@@ -94,10 +94,47 @@ describe("Hydration safety", () => {
 
     expect(recoverableErrors).toEqual([]);
     expect(errorSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('[aria-label="Notifications"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Open cart with 1 items"]')).not.toBeNull();
 
     await act(async () => {
       root.unmount();
     });
     container.remove();
+  });
+
+  it("proves unguarded localStorage read during hydrateRoot fails with React hydration mismatch", async () => {
+    function UnguardedNavbarProbe({ forceServer }: { forceServer?: boolean }) {
+      const hasJwt = forceServer ? false : Boolean(localStorage.getItem("foodieflow_jwt"));
+      return <header>{hasJwt ? <button type="button">Notifications</button> : <a href="/login">Sign in</a>}</header>;
+    }
+
+    localStorage.setItem("foodieflow_jwt", "tok");
+    const ssrHtml = renderToString(<UnguardedNavbarProbe forceServer />);
+    expect(ssrHtml).toContain("Sign in");
+
+    const container = document.createElement("div");
+    container.innerHTML = ssrHtml;
+    document.body.appendChild(container);
+
+    const recoverableErrors: Error[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const root = await act(async () =>
+      hydrateRoot(container, <UnguardedNavbarProbe />, {
+        onRecoverableError: (err) => {
+          recoverableErrors.push(err instanceof Error ? err : new Error(String(err)));
+        },
+      }),
+    );
+
+    expect(recoverableErrors.length).toBeGreaterThan(0);
+    expect(recoverableErrors[0].message).toMatch(/Hydration failed|didn't match/i);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    expect(errorSpy).toBeDefined();
   });
 });

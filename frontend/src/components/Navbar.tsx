@@ -22,6 +22,7 @@ import {
   type UserMeResponse,
 } from "@/lib/api";
 import { getToken, removeToken } from "@/lib/auth";
+import { useIsMounted } from "@/lib/format";
 import { useCart } from "@/context/CartContext";
 import { Badge } from "@/components/ui/badge";
 
@@ -75,16 +76,7 @@ type OpenMenuKind = "bell" | "profile" | "mobile" | null;
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) setHydrated(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const hydrated = useIsMounted();
 
   const authStoreValue = useSyncExternalStore(
     subscribeAuth,

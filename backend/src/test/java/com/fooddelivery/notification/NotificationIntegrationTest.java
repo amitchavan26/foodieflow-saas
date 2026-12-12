@@ -46,6 +46,7 @@ import com.fooddelivery.common.event.RefundFailedEvent;
 import com.fooddelivery.common.event.RefundProcessedEvent;
 import com.fooddelivery.common.security.JwtService;
 import com.fooddelivery.delivery.api.dto.OnboardDriverRequest;
+import com.fooddelivery.delivery.application.AdminDriverService;
 import com.fooddelivery.delivery.application.DriverOnboardingService;
 import com.fooddelivery.delivery.application.DriverService;
 import com.fooddelivery.delivery.domain.DeliveryPartnerStatus;
@@ -56,6 +57,7 @@ import com.fooddelivery.notification.application.NotificationOutboxProcessor;
 import com.fooddelivery.notification.application.NotificationOutboxService;
 import com.fooddelivery.notification.application.NotificationProperties;
 import com.fooddelivery.notification.application.NotificationRetentionService;
+import com.fooddelivery.notification.application.SmsSender;
 import com.fooddelivery.notification.domain.NotificationChannel;
 import com.fooddelivery.notification.domain.NotificationOutbox;
 import com.fooddelivery.notification.domain.NotificationOutboxStatus;
@@ -102,6 +104,7 @@ class NotificationIntegrationTest {
     @Autowired private OrderPaymentService orderPaymentService;
     @Autowired private DriverService driverService;
     @Autowired private DriverOnboardingService driverOnboardingService;
+    @Autowired private AdminDriverService adminDriverService;
     @Autowired private RestaurantOnboardingService restaurantOnboardingService;
     @Autowired private AdminRestaurantService adminRestaurantService;
     @Autowired private AdminUserService adminUserService;
@@ -113,6 +116,7 @@ class NotificationIntegrationTest {
     @Autowired private JdbcTemplate jdbcTemplate;
 
     @MockitoSpyBean private EmailSender emailSender;
+    @MockitoSpyBean private SmsSender smsSender;
     @MockitoSpyBean private NotificationOutboxService outboxService;
     @MockitoSpyBean private RestaurantOwnerQuery restaurantOwnerQuery;
 
@@ -164,7 +168,7 @@ class NotificationIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        reset(emailSender, outboxService, restaurantOwnerQuery);
+        reset(emailSender, smsSender, outboxService, restaurantOwnerQuery);
         cleanAll();
     }
 
@@ -428,6 +432,7 @@ class NotificationIntegrationTest {
             }
             outboxProcessor.processDueOutbox();
         }
+        verify(emailSender, times(5)).send(any(), anyString(), anyString(), anyString(), anyString());
         NotificationOutbox capped = outboxRepository.findById(failing.getId()).orElseThrow();
         assertThat(capped.getStatus()).isEqualTo(NotificationOutboxStatus.FAILED);
         assertThat(capped.getAttempts()).isEqualTo(5);
@@ -457,6 +462,79 @@ class NotificationIntegrationTest {
         assertThat(outboxRepository.findById(oldUnread40.getId())).isPresent();
         assertThat(outboxRepository.findById(oldUnread95.getId())).isEmpty();
         assertThat(outboxRepository.findById(oldSentEmail.getId())).isEmpty();
+    }
+
+    @Test
+    void retryBackoffGrowsExponentially_smsDispatchesWhenEnabled_andAdminApprovalSuspendEventsNotifyRecipients() {
+        // 1. Exponential backoff: 30s -> 60s -> 120s across failed attempts
+        NotificationOutbox failing = saveOutboxRow("BACKOFF_1", customerA.getId(), NotificationChannel.EMAIL,
+                NotificationOutboxStatus.PENDING, Instant.now().minusSeconds(10), null, null);
+        doThrow(new IllegalStateException("Transient SMTP error"))
+                .when(emailSender).send(any(), anyString(), anyString(), anyString(), anyString());
+
+        long[] prevDelaySec = new long[] { 0L };
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            NotificationOutbox row = outboxRepository.findById(failing.getId()).orElseThrow();
+            row.setNextAttemptAt(Instant.now().minusSeconds(1));
+            outboxRepository.saveAndFlush(row);
+
+            Instant beforeRun = Instant.now();
+            assertThat(outboxProcessor.processDueOutbox()).isEqualTo(1);
+            NotificationOutbox after = outboxRepository.findById(failing.getId()).orElseThrow();
+            long delaySec = java.time.Duration.between(beforeRun, after.getNextAttemptAt()).getSeconds();
+            long expectedMin = (long) (30 * Math.pow(2, attempt - 1)) - 2;
+            assertThat(delaySec).isGreaterThanOrEqualTo(expectedMin);
+            assertThat(delaySec).isGreaterThan(prevDelaySec[0]);
+            prevDelaySec[0] = delaySec;
+        }
+        doNothing().when(emailSender).send(any(), anyString(), anyString(), anyString(), anyString());
+
+        // 2. Processor skips EMAIL/SMS when recipient contact is missing at dispatch time
+        User noPhone = saveUser("no-phone-proc@test.com", "No Phone", " ", User.UserRole.CUSTOMER);
+        NotificationOutbox missingPhoneSms = saveOutboxRow("PROC_SKIP_SMS", noPhone.getId(), NotificationChannel.SMS,
+                NotificationOutboxStatus.PENDING, Instant.now().minusSeconds(5), null, null);
+        assertThat(outboxProcessor.processDueOutbox()).isEqualTo(1);
+        assertThat(outboxRepository.findById(missingPhoneSms.getId()).orElseThrow().getStatus())
+                .isEqualTo(NotificationOutboxStatus.SKIPPED);
+
+        // 3. SMS channel dispatches when enabled for event type and phone is present
+        notificationProperties.getSms().getEnabledTypes().add("ORDER_READY");
+        try {
+            outboxService.enqueue("SMS_READY_1", customerA.getId(), "ORDER_READY", "Ready", "Order ready");
+        } finally {
+            notificationProperties.getSms().getEnabledTypes().remove("ORDER_READY");
+        }
+        assertThat(outboxProcessor.processDueOutbox()).isEqualTo(1);
+        verify(smsSender, times(1)).send(any(), anyString(), anyString(), anyString(), anyString());
+
+        // 4. RestaurantApproved, RestaurantSuspended, DriverSuspended, and Admin force-cancel events
+        var restApp = restaurantOnboardingService.apply(customerB.getId(), new OnboardRestaurantRequest(
+                "Approved Bistro", "Desc", "Bistro", "8000000011", "2 Rd",
+                new BigDecimal("18.52"), new BigDecimal("73.85"), 20, 4000, null));
+        adminRestaurantService.approve(restApp.id(), admin.getId());
+        adminRestaurantService.suspend(restApp.id(), admin.getId(), "Inspection");
+        assertThat(outboxRepository.findAll().stream()
+                .filter(n -> n.getRecipientUserId().equals(customerB.getId()) && n.getChannel() == NotificationChannel.IN_APP)
+                .map(NotificationOutbox::getType))
+                .contains("RESTAURANT_APPROVED", "RESTAURANT_SUSPENDED");
+
+        var drvApp = driverOnboardingService.apply(customerA.getId(), new OnboardDriverRequest("BIKE", "MH12DRV"));
+        driverOnboardingService.approveDriver(drvApp.id());
+        adminDriverService.suspend(drvApp.id(), admin.getId(), "Policy violation");
+        assertThat(outboxRepository.findAll().stream()
+                .filter(n -> n.getRecipientUserId().equals(customerA.getId()) && n.getChannel() == NotificationChannel.IN_APP)
+                .map(NotificationOutbox::getType))
+                .contains("DRIVER_APPROVED", "DRIVER_SUSPENDED");
+
+        Order adminCancelOrder = createPendingOrder(customerA.getId(), 12000L);
+        new TransactionTemplate(transactionManager).executeWithoutResult(st ->
+                eventPublisher.publishEvent(new OrderCancelledEvent(
+                        adminCancelOrder.getId(), restaurant.getId(), customerA.getId(), true, 12000L, "pay_ac",
+                        "Admin intervened", Instant.now(), false, null)));
+        assertThat(outboxRepository.findAll().stream()
+                .filter(n -> n.getRecipientUserId().equals(customerA.getId()) && n.getChannel() == NotificationChannel.IN_APP)
+                .anyMatch(n -> n.getType().equals("ORDER_CANCELLED") && n.getBody().contains("Admin intervened")))
+                .isTrue();
     }
 
     private NotificationOutbox saveOutboxRow(

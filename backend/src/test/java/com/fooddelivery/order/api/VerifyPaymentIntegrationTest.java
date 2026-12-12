@@ -131,77 +131,158 @@ class VerifyPaymentIntegrationTest {
     }
 
     @Test
-    void verifyPayment_enforcesSecurityTenancySignature_idempotencyAndCancelledRefund() throws Exception {
-        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_1", 15000L);
-        String paymentId = "pay_rzp_vp_1";
-        String sig = hmacHex(keySecret, "order_rzp_vp_1|" + paymentId);
+    void verifyPayment_withoutTokenAndCookieOnlyPost_return401() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_401", 15000L);
+        String paymentId = "pay_rzp_vp_401";
+        String sig = hmacHex(keySecret, "order_rzp_vp_401|" + paymentId);
 
-        // 401 without token & cookie-only POST
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
                 .andExpect(status().isUnauthorized());
+
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .cookie(new Cookie("JWT", custAToken))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
                 .andExpect(status().isUnauthorized());
+    }
 
-        // 403 for OWNER and DRIVER
+    @Test
+    void verifyPayment_ownerAndDriver_return403() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_403", 15000L);
+        String paymentId = "pay_rzp_vp_403";
+        String sig = hmacHex(keySecret, "order_rzp_vp_403|" + paymentId);
+
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
                 .andExpect(status().isForbidden());
+
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .header("Authorization", "Bearer " + driverToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
                 .andExpect(status().isForbidden());
+    }
 
-        // 404 for another customer
+    @Test
+    void verifyPayment_otherCustomer_returns404() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_404", 15000L);
+        String paymentId = "pay_rzp_vp_404";
+        String sig = hmacHex(keySecret, "order_rzp_vp_404|" + paymentId);
+
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .header("Authorization", "Bearer " + custBToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
                 .andExpect(status().isNotFound());
+    }
 
-        // 400 invalid signature leaves PENDING_PAYMENT
+    @Test
+    void verifyPayment_invalidSignature_returns400AndLeavesPendingPayment() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_inv", 15000L);
+
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .header("Authorization", "Bearer " + custAToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"bad_sig\"}"))
+                        .content("{\"razorpayPaymentId\":\"pay_rzp_vp_inv\",\"razorpaySignature\":\"bad_sig\"}"))
                 .andExpect(status().isBadRequest());
+
         assertThat(orderRepository.findById(order.getId()).orElseThrow().getStatus())
                 .isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
 
-        // 200 valid signature -> PAID, payment id stored, notification created once
+    @Test
+    void verifyPayment_missingSignature_returns400() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_miss", 15000L);
+
+        mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
+                        .header("Authorization", "Bearer " + custAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"razorpayPaymentId\":\"pay_rzp_vp_miss\",\"razorpaySignature\":\"\"}"))
+                .andExpect(status().isBadRequest());
+
+        assertThat(orderRepository.findById(order.getId()).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void verifyPayment_signatureForAnotherOrder_returns400() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_target", 15000L);
+        String paymentId = "pay_rzp_vp_other";
+        String sigForOtherOrder = hmacHex(keySecret, "order_rzp_vp_DIFFERENT|" + paymentId);
+
+        mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
+                        .header("Authorization", "Bearer " + custAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sigForOtherOrder + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        assertThat(orderRepository.findById(order.getId()).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void verifyPayment_validSignature_marksPaidAndCreatesSingleNotification() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_ok", 15000L);
+        String paymentId = "pay_rzp_vp_ok";
+        String sig = hmacHex(keySecret, "order_rzp_vp_ok|" + paymentId);
+
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .header("Authorization", "Bearer " + custAToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PAID"));
+
         Order paid = orderRepository.findById(order.getId()).orElseThrow();
         assertThat(paid.getPspPaymentId()).isEqualTo(paymentId);
         assertThat(paid.getPaidAt()).isNotNull();
-        long notifsAfterVerify = outboxRepository.countByRecipientUserIdAndChannelAndReadAtIsNull(
-                custA.getId(), NotificationChannel.IN_APP);
-        assertThat(notifsAfterVerify).isEqualTo(1);
+        assertThat(outboxRepository.countByRecipientUserIdAndChannelAndReadAtIsNull(
+                custA.getId(), NotificationChannel.IN_APP)).isEqualTo(1);
+    }
 
-        // Repeat verify -> 200 idempotent, no duplicate notifications
+    @Test
+    void verifyPayment_alreadyPaid_isIdempotent() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_idem", 15000L);
+        String paymentId = "pay_rzp_vp_idem";
+        String sig = hmacHex(keySecret, "order_rzp_vp_idem|" + paymentId);
+
         mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
                         .header("Authorization", "Bearer " + custAToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PAID"));
+
+        mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
+                        .header("Authorization", "Bearer " + custAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAID"));
+
         assertThat(outboxRepository.countByRecipientUserIdAndChannelAndReadAtIsNull(
                 custA.getId(), NotificationChannel.IN_APP)).isEqualTo(1);
+    }
 
-        // Webhook arriving later -> already_paid, no duplicate
-        String whPayload = "{\"id\":\"evt_vp_1\",\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\""
-                + paymentId + "\",\"order_id\":\"order_rzp_vp_1\",\"amount\":15000,\"currency\":\"INR\",\"notes\":{\"order_id\":\""
+    @Test
+    void verifyPayment_webhookAfterVerify_returnsAlreadyPaidWithoutDuplicate() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_wh", 15000L);
+        String paymentId = "pay_rzp_vp_wh";
+        String sig = hmacHex(keySecret, "order_rzp_vp_wh|" + paymentId);
+
+        mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
+                        .header("Authorization", "Bearer " + custAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"razorpayPaymentId\":\"" + paymentId + "\",\"razorpaySignature\":\"" + sig + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAID"));
+
+        String whPayload = "{\"id\":\"evt_vp_wh\",\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\""
+                + paymentId + "\",\"order_id\":\"order_rzp_vp_wh\",\"amount\":15000,\"currency\":\"INR\",\"notes\":{\"order_id\":\""
                 + order.getId() + "\"}}}}}";
         String whSig = hmacHex(webhookSecret, whPayload);
         mockMvc.perform(post("/api/v1/webhooks/razorpay")
@@ -210,23 +291,51 @@ class VerifyPaymentIntegrationTest {
                         .content(whPayload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").value("already_paid"));
+
         assertThat(outboxRepository.countByRecipientUserIdAndChannelAndReadAtIsNull(
                 custA.getId(), NotificationChannel.IN_APP)).isEqualTo(1);
+    }
 
-        // CANCELLED order -> creates & processes Refund just like webhook
+    @Test
+    void verifyPayment_cancelledOrder_createsAndProcessesRefund() throws Exception {
         Order cancelled = saveOrder(custA.getId(), OrderStatus.CANCELLED, "order_rzp_vp_can", 15000L);
         String payCan = "pay_rzp_vp_can";
         String sigCan = hmacHex(keySecret, "order_rzp_vp_can|" + payCan);
+
         mockMvc.perform(post("/api/v1/orders/" + cancelled.getId() + "/verify-payment")
                         .header("Authorization", "Bearer " + custAToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"razorpayPaymentId\":\"" + payCan + "\",\"razorpaySignature\":\"" + sigCan + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
+
         Order cancelledAfter = orderRepository.findById(cancelled.getId()).orElseThrow();
         assertThat(cancelledAfter.getPspPaymentId()).isEqualTo(payCan);
         assertThat(refundRepository.findByOrderId(cancelled.getId())).isPresent()
                 .get().extracting(r -> r.getStatus()).isEqualTo(RefundStatus.PROCESSED);
+    }
+
+    @Test
+    void verifyPayment_rateLimitFilter_returns429AfterTenRequestsFromSameIp() throws Exception {
+        Order order = saveOrder(custA.getId(), OrderStatus.PENDING_PAYMENT, "order_rzp_vp_rl", 15000L);
+        String uniqueIp = "203.0.113.77";
+        String body = "{\"razorpayPaymentId\":\"pay_rzp_vp_rl\",\"razorpaySignature\":\"bad_sig\"}";
+
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
+                            .header("X-Forwarded-For", uniqueIp)
+                            .header("Authorization", "Bearer " + custAToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest());
+        }
+
+        mockMvc.perform(post("/api/v1/orders/" + order.getId() + "/verify-payment")
+                        .header("X-Forwarded-For", uniqueIp)
+                        .header("Authorization", "Bearer " + custAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isTooManyRequests());
     }
 
     private Order saveOrder(UUID custId, OrderStatus status, String pspOrderId, long amount) {

@@ -75,8 +75,60 @@ class RestaurantSearchIntegrationTest {
     }
 
     @Test
-    void search_supportsQAndCuisine_distanceOrdering_wildcardEscaping_andHidesNonPublic() throws Exception {
-        // Nearby query returns only 2 active non-paused non-deleted, ordered by distance ASC
+    void search_filtersByQueryAndCuisineAndGlobalFallback() throws Exception {
+        mockMvc.perform(get("/api/v1/restaurants"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].name").value("Deccan Pasta"))
+                .andExpect(jsonPath("$[0].distanceMeters").value(nullValue()))
+                .andExpect(jsonPath("$[1].name").value("Pune Spice % House"));
+
+        mockMvc.perform(get("/api/v1/restaurants?cuisine=italian"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Deccan Pasta"));
+
+        mockMvc.perform(get("/api/v1/restaurants").param("q", "Deccan"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Deccan Pasta"));
+    }
+
+    @Test
+    void search_escapesWildcardsAndRejectsShortQuery() throws Exception {
+        mockMvc.perform(get("/api/v1/restaurants").param("q", "%"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/restaurants").param("q", "e %"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Pune Spice % House"));
+
+        mockMvc.perform(get("/api/v1/restaurants").param("q", "%_nope"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void search_injectionStringRemainsInert() throws Exception {
+        mockMvc.perform(get("/api/v1/restaurants").param("q", "' OR 1=1 --"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void search_hidesPendingSuspendedPausedAndDeletedRestaurants() throws Exception {
+        mockMvc.perform(get("/api/v1/restaurants").param("q", "Hidden"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        mockMvc.perform(get("/api/v1/restaurants"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void search_ordersNearbyRestaurantsByDistanceAndRejectsSingleCoordinate() throws Exception {
         mockMvc.perform(get("/api/v1/restaurants?lat=18.5204&lng=73.8567&radiusMeters=10000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
@@ -86,37 +138,6 @@ class RestaurantSearchIntegrationTest {
                 .andExpect(jsonPath("$[1].name").value("Deccan Pasta"))
                 .andExpect(jsonPath("$[1].distanceMeters").value(greaterThan(1000.0)));
 
-        // Global fallback without lat/lng orders by name ASC with null distanceMeters
-        mockMvc.perform(get("/api/v1/restaurants"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].name").value("Deccan Pasta"))
-                .andExpect(jsonPath("$[0].distanceMeters").value(nullValue()))
-                .andExpect(jsonPath("$[1].name").value("Pune Spice % House"));
-
-        // Cuisine filter (case-insensitive) excludes Deccan Pasta when Maharashtrian
-        mockMvc.perform(get("/api/v1/restaurants?cuisine=italian"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].name").value("Deccan Pasta"));
-
-        // Wildcard '%' in q matches literal '%' in "Pune Spice % House", not arbitrary characters
-        mockMvc.perform(get("/api/v1/restaurants").param("q", "%"))
-                .andExpect(status().isBadRequest()); // 1 char rejected (< 2 chars)
-        mockMvc.perform(get("/api/v1/restaurants").param("q", "e %"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].name").value("Pune Spice % House"));
-        mockMvc.perform(get("/api/v1/restaurants").param("q", "%_nope"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
-
-        // Injection payload stays completely inert
-        mockMvc.perform(get("/api/v1/restaurants").param("q", "' OR 1=1 --"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
-
-        // Single coordinate without partner -> 400
         mockMvc.perform(get("/api/v1/restaurants?lat=18.5204"))
                 .andExpect(status().isBadRequest());
     }

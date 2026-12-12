@@ -7,7 +7,7 @@
   --surface-muted: #f1f5f9;
   --foreground: #0f172a;
   --muted: #475569;
-  --border: #cbd5e1;
+  --border: #64748b;
   --border-subtle: #e2e8f0;
 
   /* Warm brand accent (#c2410c with #ffffff text = 5.18:1 AA) */
@@ -53,11 +53,11 @@
     --surface-muted: #1f2937;
     --foreground: #f8fafc;
     --muted: #cbd5e1;
-    --border: #334155;
+    --border: #7c8ba1;
     --border-subtle: #1e293b;
 
-    --accent: #c2410c;
-    --accent-hover: #ea580c;
+    --accent: #d0480e;
+    --accent-hover: #9a3412;
     --accent-foreground: #ffffff;
     --accent-soft: #431407;
     --accent-soft-text: #fed7aa;
