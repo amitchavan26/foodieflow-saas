@@ -300,6 +300,22 @@ function handleUnauthorized(): never {
   throw new ApiError("Unauthorized", 401);
 }
 
+export function isUnauthorizedError(
+  err: unknown,
+  redirect?: { push: (path: string) => void } | ((path: string) => void),
+): boolean {
+  if (err instanceof ApiError && err.status === 401) {
+    removeToken();
+    if (typeof redirect === "function") {
+      redirect("/login");
+    } else {
+      redirect?.push("/login");
+    }
+    return true;
+  }
+  return false;
+}
+
 async function requestJson<T>(
   path: string,
   options: RequestInit = {},

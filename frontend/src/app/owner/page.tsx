@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  isUnauthorizedError,
   createOwnerCategory,
   createOwnerMenuItem,
   deleteOwnerCategory,
@@ -198,7 +199,7 @@ export default function OwnerDashboardPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) return;
+        if (isUnauthorizedError(err, router)) return;
         setError(err instanceof Error ? err.message : "Failed to load owner dashboard");
       })
       .finally(() => {
@@ -317,7 +318,7 @@ export default function OwnerDashboardPage() {
       setOpeningHours(buildInitialOpeningHours(updated.openingHours ?? []));
       showToast({ variant: "success", title: "Storefront profile saved" });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       if (err instanceof ApiError && err.details) {
         setProfileFieldErrors(err.details);
       }
@@ -341,7 +342,7 @@ export default function OwnerDashboardPage() {
         title: updated.paused ? "Storefront paused" : "Storefront resumed",
       });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to toggle pause status");
     } finally {
       setTogglingPause(false);
@@ -368,7 +369,7 @@ export default function OwnerDashboardPage() {
       setNewCatName("");
       showToast({ variant: "success", title: `Added category "${created.name}"` });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       if (err instanceof ApiError && err.details) {
         setCatErrors(err.details);
       }
@@ -397,7 +398,7 @@ export default function OwnerDashboardPage() {
       setEditingCategory(null);
       showToast({ variant: "success", title: "Category updated" });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setEditCatError(err instanceof Error ? err.message : "Failed to rename category");
     } finally {
       setSavingCategoryEdit(false);
@@ -424,7 +425,7 @@ export default function OwnerDashboardPage() {
         description: "Items in that category are now uncategorised.",
       });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to delete category");
     } finally {
       setDeletingCategory(false);
@@ -465,7 +466,7 @@ export default function OwnerDashboardPage() {
       setNewItemPriceRupees("");
       showToast({ variant: "success", title: `Added "${created.name}"` });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       if (err instanceof ApiError && err.details) {
         setItemFieldErrors(err.details);
       }
@@ -505,7 +506,7 @@ export default function OwnerDashboardPage() {
       setEditingItem(null);
       showToast({ variant: "success", title: `Updated "${updated.name}"` });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       if (err instanceof ApiError && err.details) {
         setEditItemErrors(err.details);
       } else {
@@ -537,7 +538,7 @@ export default function OwnerDashboardPage() {
       setItems((prev) =>
         prev.map((it) => (it.id === item.id ? { ...it, isAvailable: previousAvailable } : it)),
       );
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       const msg = err instanceof Error ? err.message : "Failed to update availability";
       setError(msg);
       showToast({
@@ -559,7 +560,7 @@ export default function OwnerDashboardPage() {
       setDeleteItemTarget(null);
       showToast({ variant: "info", title: "Menu item removed" });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to delete menu item");
     } finally {
       setDeletingItem(false);

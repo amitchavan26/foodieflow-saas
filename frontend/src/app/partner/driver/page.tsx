@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  isUnauthorizedError,
   fetchDriverOnboardingStatus,
   fetchMe,
   onboardDriver,
@@ -59,12 +60,12 @@ export default function PartnerDriverPage() {
       setMe(userMe);
       setProfile(driverStatus);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to load application state");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -81,7 +82,7 @@ export default function PartnerDriverPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) return;
+        if (isUnauthorizedError(err, router)) return;
         setError(err instanceof Error ? err.message : "Failed to load application state");
       })
       .finally(() => {
@@ -116,7 +117,7 @@ export default function PartnerDriverPage() {
             : `Current role: ${userMe.role}`,
       });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to refresh account role");
     } finally {
       setRefreshingRole(false);
@@ -153,7 +154,7 @@ export default function PartnerDriverPage() {
       setProfile(created);
       showToast({ variant: "success", title: "Driver application submitted" });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       if (err instanceof ApiError && err.details) {
         setFieldErrors(err.details);
       }

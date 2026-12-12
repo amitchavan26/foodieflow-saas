@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import {
-  ApiError,
+  isUnauthorizedError,
   acceptOwnerOrder,
   fetchOwnerOrders,
   fetchOwnerRestaurant,
@@ -97,7 +97,7 @@ export default function OwnerOrdersPage() {
         setLastUpdatedIso(new Date().toISOString());
         setError(null);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
+        if (isUnauthorizedError(err, router)) {
           return;
         }
         setError(err instanceof Error ? err.message : "Failed to load orders");
@@ -107,7 +107,7 @@ export default function OwnerOrdersPage() {
         }
       }
     },
-    [trackNewPaidOrders],
+    [trackNewPaidOrders, router],
   );
 
   useEffect(() => {
@@ -130,7 +130,7 @@ export default function OwnerOrdersPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) {
+        if (isUnauthorizedError(err, router)) {
           return;
         }
         setError(err instanceof Error ? err.message : "Failed to load owner orders");
@@ -185,7 +185,7 @@ export default function OwnerOrdersPage() {
         await loadOrders(restaurant.id, statusFilter, true);
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to update order");
       await loadOrders(restaurant.id, statusFilter, true);
     } finally {
@@ -225,7 +225,7 @@ export default function OwnerOrdersPage() {
         await loadOrders(restaurant.id, statusFilter, true);
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setRejectError(err instanceof Error ? err.message : "Failed to reject order");
     } finally {
       setBusyOrderId(null);

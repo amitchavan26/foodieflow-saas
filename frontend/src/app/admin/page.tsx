@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
-  ApiError,
+  isUnauthorizedError,
   activateAdminUser,
   approveAdminDriver,
   approveAdminRestaurant,
@@ -185,7 +185,7 @@ export default function AdminConsolePage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) return;
+        if (isUnauthorizedError(err, router)) return;
         setBannerError(err instanceof Error ? err.message : "Failed to verify session");
       })
       .finally(() => {
@@ -211,12 +211,12 @@ export default function AdminConsolePage() {
       });
       setRestData(data);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setBannerError(err instanceof Error ? err.message : "Failed to load restaurants");
     } finally {
       setRestLoading(false);
     }
-  }, [restStatus, restSearch, restPage]);
+  }, [restStatus, restSearch, restPage, router]);
 
   const loadDrivers = useCallback(async () => {
     setDriverLoading(true);
@@ -229,12 +229,12 @@ export default function AdminConsolePage() {
       });
       setDriverData(data);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setBannerError(err instanceof Error ? err.message : "Failed to load drivers");
     } finally {
       setDriverLoading(false);
     }
-  }, [driverStatus, driverPage]);
+  }, [driverStatus, driverPage, router]);
 
   const loadUsers = useCallback(async () => {
     setUserLoading(true);
@@ -249,12 +249,12 @@ export default function AdminConsolePage() {
       });
       setUserData(data);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setBannerError(err instanceof Error ? err.message : "Failed to load users");
     } finally {
       setUserLoading(false);
     }
-  }, [userRole, userStatus, userSearch, userPage]);
+  }, [userRole, userStatus, userSearch, userPage, router]);
 
   const loadOrders = useCallback(async () => {
     setOrderLoading(true);
@@ -267,12 +267,12 @@ export default function AdminConsolePage() {
       });
       setOrderData(data);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setBannerError(err instanceof Error ? err.message : "Failed to load orders");
     } finally {
       setOrderLoading(false);
     }
-  }, [orderStatus, orderPage]);
+  }, [orderStatus, orderPage, router]);
 
   const loadMetrics = useCallback(async () => {
     setMetricsLoading(true);
@@ -284,12 +284,12 @@ export default function AdminConsolePage() {
       });
       setMetricsData(data);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setBannerError(err instanceof Error ? err.message : "Failed to load metrics");
     } finally {
       setMetricsLoading(false);
     }
-  }, [metricsFrom, metricsTo]);
+  }, [metricsFrom, metricsTo, router]);
 
   const loadAuditLogs = useCallback(async () => {
     setAuditLoading(true);
@@ -303,12 +303,12 @@ export default function AdminConsolePage() {
       });
       setAuditData(data);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setBannerError(err instanceof Error ? err.message : "Failed to load audit logs");
     } finally {
       setAuditLoading(false);
     }
-  }, [auditAction, auditTargetType, auditPage]);
+  }, [auditAction, auditTargetType, auditPage, router]);
 
   useEffect(() => {
     if (me?.role !== "ADMIN") return;
@@ -387,7 +387,7 @@ export default function AdminConsolePage() {
       await dialog.onConfirm(trimmed);
       setDialog(null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       const message = err instanceof Error ? err.message : "Action failed";
       setDialogError(message);
       setBannerError(message);
@@ -403,7 +403,7 @@ export default function AdminConsolePage() {
     try {
       await work();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setBannerError(err instanceof Error ? err.message : "Action failed");
     } finally {
       setActionBusyId(null);

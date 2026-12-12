@@ -12,12 +12,21 @@ import RestaurantClient from "@/app/restaurants/[id]/RestaurantClient";
 import TrackOrderPage from "@/app/orders/[id]/track/page";
 import MyOrdersPage from "@/app/profile/orders/page";
 import NotificationsPage from "@/app/notifications/page";
+import OwnerDashboardPage from "@/app/owner/page";
+import OwnerOrdersPage from "@/app/owner/orders/page";
+import DriverDashboardPage from "@/app/driver/page";
+import PartnerRestaurantPage from "@/app/partner/restaurant/page";
+import PartnerDriverPage from "@/app/partner/driver/page";
+import AdminConsolePage from "@/app/admin/page";
 
 const pushMock = vi.fn();
+const routerMock = { push: pushMock, replace: pushMock, back: vi.fn() };
+const emptySearchParams = new URLSearchParams();
+const defaultParams = { id: "ord-1" };
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: pushMock, replace: pushMock, back: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
-  useParams: () => ({ id: "ord-1" }),
+  useRouter: () => routerMock,
+  useSearchParams: () => emptySearchParams,
+  useParams: () => defaultParams,
 }));
 
 function assertHeadingOrder(container: HTMLElement) {
@@ -188,5 +197,177 @@ describe("Heading order and form-label accessibility across pages", () => {
     const notifView = render(<NotificationsPage />);
     await screen.findByText("Order confirmed");
     assertHeadingOrder(notifView.container);
+  });
+
+  it("OwnerDashboardPage and OwnerOrdersPage have valid heading order and labeled controls", async () => {
+    setToken("owner-jwt");
+    vi.spyOn(api, "fetchMe").mockResolvedValue({
+      id: "owner-1",
+      email: "owner@test.com",
+      fullName: "Test Owner",
+      role: "RESTAURANT_OWNER",
+      status: "ACTIVE",
+    });
+    vi.spyOn(api, "fetchOwnerRestaurant").mockResolvedValue({
+      id: "rest-1",
+      ownerUserId: "owner-1",
+      name: "Pizza Paradise",
+      slug: "pizza-paradise",
+      description: "Wood fired",
+      cuisine: "Italian",
+      phone: "9876543210",
+      addressLine: "123 FC Road, Pune",
+      latitude: 18.5204,
+      longitude: 73.8567,
+      status: "ACTIVE",
+      paused: false,
+      prepTimeMinutes: 25,
+      deliveryRadiusMeters: 5000,
+      openingHours: [{ dayOfWeek: 1, openTime: "09:00", closeTime: "22:00", closed: false }],
+    });
+    vi.spyOn(api, "fetchOwnerCategories").mockResolvedValue([
+      { id: "cat-1", name: "Pizzas", sortOrder: 1 },
+    ]);
+    vi.spyOn(api, "fetchOwnerMenuItems").mockResolvedValue([
+      {
+        id: "item-1",
+        categoryId: "cat-1",
+        name: "Margherita",
+        description: "Classic",
+        priceInCents: 29900,
+        isAvailable: true,
+      },
+    ]);
+    vi.spyOn(api, "fetchOwnerOrders").mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 50,
+      totalElements: 0,
+      totalPages: 0,
+      first: true,
+      last: true,
+      empty: true,
+    });
+
+    const dashView = render(
+      <ToastProvider>
+        <OwnerDashboardPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Pizza Paradise" });
+    assertHeadingOrder(dashView.container);
+    assertEveryControlAccessible(dashView.container);
+    dashView.unmount();
+
+    const ordersView = render(
+      <ToastProvider>
+        <OwnerOrdersPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: /Live Order Board/ });
+    assertHeadingOrder(ordersView.container);
+    assertEveryControlAccessible(ordersView.container);
+  });
+
+  it("DriverDashboardPage has valid heading order and labeled controls", async () => {
+    setToken("drv-jwt");
+    vi.spyOn(api, "fetchDriverProfile").mockResolvedValue({
+      id: "drv-1",
+      userId: "u-drv",
+      vehicleType: "BIKE",
+      licenseNumber: "MH12-100",
+      status: "OFFLINE",
+      hasLocation: true,
+      latitude: 18.52,
+      longitude: 73.85,
+      lastLocationAt: "2026-12-12T05:00:00Z",
+      availableSince: null,
+    });
+    vi.spyOn(api, "fetchDriverOrders").mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 20,
+      totalElements: 0,
+      totalPages: 0,
+      first: true,
+      last: true,
+      empty: true,
+    });
+
+    const { container } = render(
+      <ToastProvider>
+        <DriverDashboardPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Driver Hub" });
+    assertHeadingOrder(container);
+    assertEveryControlAccessible(container);
+    expect(screen.getByLabelText("Latitude")).toBeInTheDocument();
+    expect(screen.getByLabelText("Longitude")).toBeInTheDocument();
+  });
+
+  it("PartnerRestaurantPage and PartnerDriverPage have valid heading order and labeled controls", async () => {
+    setToken("cust-jwt");
+    vi.spyOn(api, "fetchMe").mockResolvedValue({
+      id: "u1",
+      email: "cust@test.com",
+      fullName: "Asha",
+      role: "CUSTOMER",
+      status: "ACTIVE",
+    });
+    vi.spyOn(api, "fetchOnboardingStatus").mockResolvedValue(null);
+    vi.spyOn(api, "fetchDriverOnboardingStatus").mockResolvedValue(null);
+
+    const restPartnerView = render(
+      <ToastProvider>
+        <PartnerRestaurantPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Partner Your Restaurant" });
+    assertHeadingOrder(restPartnerView.container);
+    assertEveryControlAccessible(restPartnerView.container);
+    expect(screen.getByLabelText("Restaurant Name")).toBeInTheDocument();
+    restPartnerView.unmount();
+
+    const drvPartnerView = render(
+      <ToastProvider>
+        <PartnerDriverPage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Deliver with FoodieFlow" });
+    assertHeadingOrder(drvPartnerView.container);
+    assertEveryControlAccessible(drvPartnerView.container);
+    expect(screen.getByLabelText("Driver License Number")).toBeInTheDocument();
+  });
+
+  it("AdminConsolePage has valid heading order and labeled controls", async () => {
+    setToken("admin-jwt");
+    vi.spyOn(api, "fetchMe").mockResolvedValue({
+      id: "adm-1",
+      email: "admin@test.com",
+      fullName: "Dev Admin",
+      role: "ADMIN",
+      status: "ACTIVE",
+    });
+    vi.spyOn(api, "fetchAdminRestaurants").mockResolvedValue({
+      content: [],
+      page: 0,
+      size: 15,
+      totalElements: 0,
+      totalPages: 0,
+      first: true,
+      last: true,
+      empty: true,
+    });
+
+    const { container } = render(
+      <ToastProvider>
+        <AdminConsolePage />
+      </ToastProvider>,
+    );
+    await screen.findByRole("heading", { name: "Admin Console" });
+    assertHeadingOrder(container);
+    assertEveryControlAccessible(container);
+    expect(screen.getByLabelText("Search Restaurants")).toBeInTheDocument();
   });
 });

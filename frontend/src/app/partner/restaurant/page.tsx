@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  isUnauthorizedError,
   fetchMe,
   fetchOnboardingStatus,
   onboardRestaurant,
@@ -68,12 +69,12 @@ export default function PartnerRestaurantPage() {
       setMe(profile);
       setApplication(existing);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to load partner status");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -90,7 +91,7 @@ export default function PartnerRestaurantPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) return;
+        if (isUnauthorizedError(err, router)) return;
         setError(err instanceof Error ? err.message : "Failed to load partner status");
       })
       .finally(() => {
@@ -122,7 +123,7 @@ export default function PartnerRestaurantPage() {
             : `Current role: ${profile.role}`,
       });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to refresh account role");
     } finally {
       setRefreshingRole(false);
@@ -201,7 +202,7 @@ export default function PartnerRestaurantPage() {
       setReapplying(false);
       showToast({ variant: "success", title: "Restaurant application submitted" });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       if (err instanceof ApiError && err.details) {
         setFieldErrors(err.details);
       }

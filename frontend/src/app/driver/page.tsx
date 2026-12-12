@@ -17,7 +17,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import {
-  ApiError,
+  isUnauthorizedError,
   deliverDriverOrder,
   fetchDriverOrders,
   fetchDriverProfile,
@@ -125,7 +125,7 @@ export default function DriverDashboardPage() {
         }
         setError(null);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return;
+        if (isUnauthorizedError(err, router)) return;
         setError(err instanceof Error ? err.message : "Failed to load driver dashboard");
       } finally {
         if (!silent) {
@@ -133,7 +133,7 @@ export default function DriverDashboardPage() {
         }
       }
     },
-    [pastPage],
+    [pastPage, router],
   );
 
   useEffect(() => {
@@ -164,7 +164,7 @@ export default function DriverDashboardPage() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) return;
+        if (isUnauthorizedError(err, router)) return;
         setError(err instanceof Error ? err.message : "Failed to load driver dashboard");
       })
       .finally(() => {
@@ -230,10 +230,10 @@ export default function DriverDashboardPage() {
       setGeoError(null);
       setLocationNotice("Location updated.");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to update location");
     }
-  }, []);
+  }, [router]);
 
   // Automatic throttled geolocation sharing ONLY while ONLINE and page is open
   useEffect(() => {
@@ -319,7 +319,7 @@ export default function DriverDashboardPage() {
       });
       await loadAll(true, pastPage);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to update availability");
     } finally {
       setBusyAction(false);
@@ -388,7 +388,7 @@ export default function DriverDashboardPage() {
       showToast({ variant: "success", title: "Order marked as picked up" });
       await loadAll(true, pastPage);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to pick up order");
     } finally {
       setBusyAction(false);
@@ -403,7 +403,7 @@ export default function DriverDashboardPage() {
       showToast({ variant: "success", title: "Order delivered!" });
       await loadAll(true, pastPage);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
+      if (isUnauthorizedError(err, router)) return;
       setError(err instanceof Error ? err.message : "Failed to mark order delivered");
     } finally {
       setBusyAction(false);
