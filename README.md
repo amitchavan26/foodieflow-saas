@@ -1,167 +1,161 @@
-# 🍕 FoodieFlow
+# FoodieFlow
 
-**A location-aware food delivery platform with secure authentication, geospatial restaurant discovery, and real payment processing.**
+**A full-stack, location-aware food delivery platform built as a Spring Boot modular monolith with PostgreSQL + PostGIS, Razorpay payment verification, transactional domain events, and a responsive Next.js App Router frontend.**
 
 [![Java](https://img.shields.io/badge/Java-21-orange)]()
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.5-green)]()
-[![Next.js](https://img.shields.io/badge/Next.js-16-black)]()
+[![Next.js](https://img.shields.io/badge/Next.js-16.5-black)]()
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-336791)]()
 [![PostGIS](https://img.shields.io/badge/PostGIS-3.3-green)]()
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED)]()
+[![Flyway](https://img.shields.io/badge/Flyway-V1%E2%80%93V13-CC0200)]()
 
-## Current status
+---
 
-### Implemented
-- **Authentication & role-safe registration** — `/api/v1/auth/{register,login,logout}` with JWT (`HttpOnly`, `SameSite=Lax` cookie + response body, `Secure` configurable via `app.cookie.secure`), `GET /api/v1/auth/me`, and registration locked to `CUSTOMER`.
-- **Geospatial restaurant discovery & storefront details** — PostGIS `ST_DWithin` nearby search with optional `q` (2+ chars, escaped LIKE) and `cuisine` filters plus `distanceMeters` (`GET /api/v1/restaurants?lat=&lng=&radiusMeters=&q=&cuisine=`), public restaurant detail (`GET /api/v1/restaurants/{id}` with categories, hours, and available items), and available menu items (`GET /api/v1/restaurants/{id}/menu-items`), hiding `PENDING_APPROVAL`/`SUSPENDED`/paused/deleted restaurants (`404`).
-- **Restaurant onboarding & owner management** — `POST /api/v1/restaurants/onboard` (`CUSTOMER`, one restaurant per owner via `uq_restaurants_owner_active`), `GET /api/v1/restaurants/onboard/status`, `RestaurantOnboardingService.approveRestaurant`, and `/api/v1/owner/restaurants/**` (profile/hours/coordinates update, pause/resume, category & menu item CRUD with `RestaurantAccessService` `404` tenancy checks).
-- **Server-priced order creation & Razorpay checkout verification** — `POST /api/v1/restaurants/{id}/orders` (`CUSTOMER`-only) computes totals from catalog prices (capped by `app.orders.max-total-cents`, default `1000000` paise) and initializes a Razorpay order via env-configured API keys. `POST /api/v1/orders/{orderId}/verify-payment` (`CUSTOMER`-only, Bearer required, rate-limited) verifies `<pspOrderId>|<paymentId>` HMAC-SHA256 in constant time against the stored PSP order id and delegates to the same `markPaid` service path as the webhook.
-- **Verified Razorpay webhook & idempotency** — `POST /api/v1/webhooks/razorpay` validates `X-Razorpay-Signature` (HMAC-SHA256), deduplicates by event ID, verifies amount & `INR` currency, stores `psp_payment_id` and `paid_at`, initiates a refund if a valid payment arrives for an already-`CANCELLED` order, and transitions `PENDING_PAYMENT` → `PAID`.
-- **Order lifecycle, refunds & SSE tracking** — `GET /api/v1/orders/my-orders`, `GET /api/v1/orders/{id}`, `POST /api/v1/orders/{orderId}/cancel`, and `GET /api/v1/orders/{id}/track` for customers, plus `/api/v1/owner/restaurants/{restaurantId}/orders` (`list`, `accept`, `reject`, `preparing`, `ready`) for owners. Concurrency-safe conditional transitions emit cross-module events (`com.fooddelivery.common.event`) and `AFTER_COMMIT` SSE updates, while rejections/paid cancellations record `refunds` processed `AFTER_COMMIT` via `PaymentGateway.refund` with bounded retries. `PENDING_ACCEPTANCE` remains an unused legacy enum value.
-- **Driver onboarding, PostGIS dispatch & delivery tracking** — `POST /api/v1/driver/onboard` (`CUSTOMER`-only, `PENDING_APPROVAL`), `GET /api/v1/driver/onboard/status`, `DriverOnboardingService.approveDriver` (promotes role via `UserAccountPort`), and `ROLE_DRIVER` endpoints (`/api/v1/driver/profile`, `PATCH /availability`, `POST /location`, `GET /orders`, `POST /orders/{orderId}/{pickup,deliver}`). On `OrderReadyEvent` (`AFTER_COMMIT`), PostGIS `ST_DWithin`/`ST_Distance` with `FOR UPDATE SKIP LOCKED` assigns the nearest `ONLINE` driver (fresh location within `app.dispatch.location-max-age-seconds=300` and within `app.dispatch.max-distance-meters=15000`; deterministic tie-break: `available_since ASC`, then `id ASC`), with scheduled retries and immediate dispatch when drivers go `ONLINE` or ping location. `GET /api/v1/orders/{orderId}/delivery` exposes driver first name, vehicle type, delivery status, and coarse location (3 decimals) only while `OUT_FOR_DELIVERY`.
-- **Admin endpoints & operations console** — `ROLE_ADMIN`-protected `/api/v1/admin/**` APIs and `/admin` console for restaurant approval/rejection (`REJECTED` keeps `rejection_reason` visible and allows reapplying)/suspension/reinstatement, driver approval/suspension/reinstatement (preserving active deliveries unless admin intervenes), user search/suspend/activate (protecting admins and self), order monitoring (`force-cancel` with paid-order refund + driver release, `release-driver` on assigned `READY` orders to re-dispatch), append-only `admin_audit_logs` written atomically with every mutation, and platform metrics (`/admin/metrics` + `/admin` Metrics tab). Production bootstrap runs via `APP_ADMIN_BOOTSTRAP_EMAIL` and `APP_ADMIN_BOOTSTRAP_PASSWORD` (`>= 12` chars, create-if-absent only).
-  - **Admin Metrics definitions**:
-    - `Paid GMV` (`gmvInCents`): `SUM(orders.total_amount_in_cents)` for orders created in `[from, to]` where `paid_at IS NOT NULL AND status <> 'CANCELLED'` (unpaid and cancelled orders are excluded).
-    - `Refunded Total` (`refundedTotalInCents`): `SUM(refunds.amount_in_cents)` for refunds created in `[from, to]` where `status = 'PROCESSED'`; `PENDING` and `FAILED` refunds (such as simulated local webhook failures) are excluded until processed.
-    - Console cards & breakdowns displayed on `/admin` Metrics tab: **Paid GMV**, **Refunded Total**, **Active Restaurants** (current non-deleted `ACTIVE`), **Online Drivers** (current `ONLINE`), **Busy Drivers** (current `BUSY`), **Orders by Status** (created within `[from, to]`), and **Users by Role** (current non-deleted users).
-- **Notifications (`notification_outbox` via `V13`)** — `com.fooddelivery.notification` listens `@TransactionalEventListener(AFTER_COMMIT)` to domain events in `com.fooddelivery.common.event` and writes to `notification_outbox` in a separate `REQUIRES_NEW` transaction with unique `(event_id, channel, recipient_user_id)` idempotency. `IN_APP` rows are available immediately via `GET /api/v1/notifications`, `GET /api/v1/notifications/unread-count`, `POST /api/v1/notifications/{id}/read`, and `POST /api/v1/notifications/read-all` (strictly user-scoped, plain-text content without PII, size capped at 50) plus the Navbar Bell dropdown and `/notifications` inbox page. `EMAIL` (enabled by default for `ORDER_PAID`, `ORDER_DELIVERED`, `ORDER_REJECTED`, `RESTAURANT_REJECTED`, `ORDER_CANCELLED`, `REFUND_PROCESSED`, `REFUND_FAILED`) and `SMS` (off by default) are dispatched asynchronously via `FOR UPDATE SKIP LOCKED` with exponential backoff, max attempts (`app.notifications.max-attempts=5`), and retention purging (`30` days read/sent, `90` days max in-app).
-- **Database schema migrations** — Flyway migrations `V1`–`V13` validated against PostgreSQL 15 + PostGIS 3.3 (`hibernate.ddl-auto=validate`). See [docs/concurrency.md](docs/concurrency.md) for table lock ordering across modules.
-- **Customer frontend foundation & Vitest test suite (Phase 7a)** — CSS-variable design tokens (light & `prefers-color-scheme: dark`, WCAG AA contrast, reduced-motion, system fonts), reusable UI primitives (`src/components/ui/*` including accessible `Dialog` focus trap & `Toast`), responsive `Navbar` with mobile menu, geolocation/Pune default (`NEXT_PUBLIC_DEFAULT_LAT`/`LNG`, default `18.5204, 73.8567`) + search/cuisine/`Show all restaurants` fallback on `/`, grouped menu + cart conflict dialog + `verify-payment` checkout on `/restaurants/[id]`, live SSE/polling tracking on `/orders/[id]/track`, `/profile/orders`, `/login`, `/register`, `/notifications`, and a Vitest + Testing Library suite (`npm test`).
+## What It Is
 
-### Planned
-- Frontend visual polish & tests for owner, driver, admin, and partner pages (Phase 7b)
-- Final scripted end-to-end verification and production readiness docs (Phase 8)
+FoodieFlow models an end-to-end multi-role marketplace (**Customer**, **Restaurant Owner**, **Delivery Driver**, and **Platform Admin**) on a strict modular monolith backend (`com.fooddelivery.*`) enforced by ArchUnit tests, paired with a custom-token TypeScript + Tailwind CSS v4 web application (`frontend/`).
 
-### Known limitations
-- **Resuming a pending payment is not implemented**: If a customer dismisses or exits Razorpay Checkout on a `PENDING_PAYMENT` order, they cannot re-open Checkout later for that same order (they can cancel the pending order and reorder).
-- **Notification delivery & providers**: Notifications are written `@TransactionalEventListener(AFTER_COMMIT)` in a separate `REQUIRES_NEW` transaction (best-effort rather than a same-transaction transactional outbox; a process crash between business commit and listener execution loses the notification). `EmailSender` and `SmsSender` currently use logging-only implementations (`LoggingEmailSender` / `LoggingSmsSender`, selected via `app.notifications.{email,sms}.provider=log`) that mask recipient addresses and log no bodies. Enabling real external delivery requires adding provider SDKs/HTTP clients implementing `EmailSender`/`SmsSender` with provider API credentials, verified sender identities, and delivery-webhook/bounce handling.
-- `RESTAURANT_OWNER` and `DRIVER` accounts cannot place orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
-- There is no automatic driver decline or timeout flow; stuck `READY` or `OUT_FOR_DELIVERY` orders require manual admin resolution via `POST /api/v1/admin/orders/{id}/release-driver` (`READY` only) or `POST /api/v1/admin/orders/{id}/force-cancel` (any non-terminal order, including `OUT_FOR_DELIVERY`).
-- Admin JWT tokens have the same configurable lifetime (`app.jwt.expiration`, default 24h) as regular user tokens (account suspension still takes effect immediately via per-request DB status checks).
-- Driver location privacy & retention: only the latest driver coordinate (`current_location`, `last_location_at`) is stored (no historical bread-crumbing). Drivers see only customer first name, delivery address, restaurant name/address, total, and status (no email or phone); customers see only driver first name, vehicle type, delivery status, and a 3-decimal coarse coordinate strictly while `OUT_FOR_DELIVERY`.
-- Restaurants with `NULL` PostGIS `location` cannot be dispatched and remain `READY`.
-- **Opening hours are informational only**: `restaurant_opening_hours` are stored, editable, and displayed on storefronts, but are not yet enforced when placing orders.
-- **JWT is stored in `localStorage`**: The frontend stores the bearer JWT in `localStorage` (`foodieflow_jwt`) for SPA API calls alongside the `HttpOnly; SameSite=Lax` cookie used for `GET`/`HEAD`/SSE; any XSS vulnerability could read `localStorage` (mitigated by strict React text rendering without `dangerouslySetInnerHTML`).
-- **Real Razorpay checkout (`verify-payment`) manual verification**: End-to-end checkout against a live Razorpay test-mode transaction was verified manually by the repository owner only; automated CI and local E2E scripts verify HMAC-SHA256 signature verification against test secrets.
-  - _Owner manual verification record (to fill):_ Date: `YYYY-MM-DD` | Razorpay Payment ID: `pay_xxxxxxxxxxxxxx` | Notes: `<fill after manual live checkout>`
-- Razorpay webhooks with mismatched paid amount or currency remain unpaid and are NOT auto-refunded (logged as warnings and recorded in `webhook_event_logs`).
-- Refunds triggered against simulated/fake Razorpay payment IDs (such as local E2E runs via `scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries instead of failing HTTP requests; a real `PROCESSED` Razorpay refund requires a live test-mode capture payment ID.
-- The `dev` profile activates `DevDataSeeder` (seeding known-password local accounts including `admin@test.com`, `owner@test.com`, and `customer@test.com`) and must never be used in production; production runs use `SPRING_PROFILES_ACTIVE=prod` (configured in `backend/Dockerfile`) with env-only secrets and optional one-time `APP_ADMIN_BOOTSTRAP_*`.
-- CSRF is disabled because mutating requests require an explicit `Authorization: Bearer` JWT (while the `HttpOnly; SameSite=Lax` cookie is accepted for `GET`/`HEAD` only, e.g. SSE); `app.cookie.secure` defaults to `false` for local HTTP and is `true` in `prod`.
+Key engineering characteristics:
+- **Strict module isolation**: Domain modules communicate through narrow service ports and immutable `AFTER_COMMIT` events in `com.fooddelivery.common.event` rather than cross-module entity or repository imports.
+- **Geospatial correctness**: Restaurant discovery, radius filtering, and driver dispatch run directly on PostGIS `GEOGRAPHY(Point, 4326)` columns (`ST_DWithin`, `ST_Distance`) with `FOR UPDATE SKIP LOCKED` concurrency safety.
+- **Server-authoritative pricing & payments**: Checkout totals are calculated exclusively from persisted catalog prices in paise (minor currency units), verified in constant time via HMAC-SHA256 (`verify-payment` + webhook deduplication), and protected with IP rate limiting.
+- **Accessible, zero-dependency UI design system**: Light/dark WCAG AA CSS tokens, custom focus-trapped dialogs, keyboard-navigable admin tabs, reduced-motion media rules, hydration-safe localStorage stores (`useSyncExternalStore`), and responsive table-to-card views down to `360px`.
 
-## 🔗 Live Demo
+---
 
-The hosted demo is currently offline; the project runs locally (see "Running locally").
+## Feature Status
 
-## ✨ Features
+### Implemented (Backend + Frontend)
+- **Authentication & Role-Safe Onboarding** — `/api/v1/auth/{register,login,logout,me}` issuing JWT (`Authorization: Bearer` for mutations + `HttpOnly; SameSite=Lax` cookie for `GET`/`HEAD`/SSE). Registration is locked to `CUSTOMER`; partner promotion (`RESTAURANT_OWNER`, `DRIVER`) requires admin approval and refreshes cleanly via `/auth/me`.
+- **Geospatial Restaurant Discovery** — `GET /api/v1/restaurants` with PostGIS `ST_DWithin` distance ordering, radius selection, escaped 2-character minimum `q` search, `cuisine` filter, Pune default coordinates (`18.5204, 73.8567`) + browser geolocation helper, and "Show all restaurants" fallback. Hidden `PENDING_APPROVAL`/`SUSPENDED`/paused/deleted restaurants return `404`.
+- **Customer Ordering, Razorpay Checkout & Live Tracking** — `/restaurants/[id]` grouped menu, single-restaurant cart conflict dialog, server-priced `POST /api/v1/restaurants/{id}/orders`, Razorpay Checkout verification (`POST /api/v1/orders/{orderId}/verify-payment`, rate-limited at 10 req/min/IP) and webhook idempotency (`POST /api/v1/webhooks/razorpay`), `/profile/orders`, cancel/refund trigger (`POST /api/v1/orders/{id}/cancel`), and live SSE + fallback polling on `/orders/[id]/track`.
+- **Partner Onboarding Portals** — `/partner/restaurant` and `/partner/driver` accessible application forms with inline + server field-error mapping, geolocation coordinate helper, `PENDING_APPROVAL` status, `REJECTED` reason display + reapply path, `SUSPENDED` handling, and post-approval role refresh via `/auth/me`.
+- **Restaurant Owner Dashboard & Live Order Board** — `/owner` (status badge, rejection/suspension reason, storefront pause/resume, profile & 7-day opening hours editor with `closeTime > openTime` validation, location helper, category add/rename/delete stating items become uncategorised, rupees-to-paise capped menu item CRUD, optimistic availability toggle with rollback on failure) and `/owner/orders` (status tabs, visibility-aware 10s polling, `Last updated` timestamp, manual refresh, transition-gated actions, required 300-char reject dialog, assigned driver badge, soundless `New` highlight, `401` handling).
+- **Delivery Driver Hub** — `/driver` (ONLINE/OFFLINE toggle, live geolocation watch/pings active strictly while `ONLINE` and page open with `>= 15s` throttling and immediate stop on `OFFLINE`/logout, visible `"Location sharing is on"` status indicator, permission-denied notice + manual coordinate validation, active job card with non-PII delivery fields, `Mark Picked Up` / `Mark Delivered` gated by state, paginated delivery history, visibility-paused 10s polling, `401` handling).
+- **Admin Operations Console** — `/admin` (`ROLE_ADMIN`) with keyboard-accessible tabs (`ArrowLeft`/`ArrowRight`/`Home`/`End`, roving `tabIndex`), responsive desktop tables + `< 768px` mobile cards, 2-char search validation, pagination, required 300-char reason dialogs (`reject`, `suspend`, `force-cancel`, `release-driver`) surfacing self/last-admin protection errors clearly, order detail dialog, filterable `admin_audit_logs`, and Metrics tab with CSS horizontal bars and query definitions:
+  - **Paid GMV** (`gmvInCents`): `SUM(orders.total_amount_in_cents)` where `created_at` is in `[from, to]`, `paid_at IS NOT NULL`, and `status <> 'CANCELLED'`.
+  - **Refunded Total** (`refundedTotalInCents`): `SUM(refunds.amount_in_cents)` where `created_at` is in `[from, to]` and `status = 'PROCESSED'`.
+- **Notification Outbox & Bell Inbox** — `V13` `notification_outbox` with `AFTER_COMMIT` `REQUIRES_NEW` listener, unique `(event_id, channel, recipient_user_id)` deduplication, PII-free `IN_APP` Bell dropdown + `/notifications` inbox, `FOR UPDATE SKIP LOCKED` async `EMAIL`/`SMS` processing with exponential backoff (`30s` base, max `5` attempts) and retention purge (`30` days read/sent, `90` days in-app cap).
 
-- **Geospatial discovery** — find restaurants within a radius using PostGIS spatial queries.
-- **JWT authentication** — registration creates customers only, and login issues a JWT (restaurant owner and admin roles exist in the schema but have no onboarding endpoints yet).
-- **Menu & cart flow** — browse available items, build a cart, and submit a delivery order.
-- **Payment checkout** — server-created Razorpay orders + official Razorpay Checkout (test mode).
-- **Reliable persistence** — PostgreSQL with Flyway migrations and seeded demo data.
-- **Background processing** — Spring application events with async, retry-backed order handling.
-- **Containerized delivery** — multi-stage Docker builds for both services.
-- **Cloud deployment** — deployed on Render with a managed PostgreSQL database.
+### Planned / Pending (Phase 8)
+- **Phase 8 Live Verification & Merge Readiness** — Scripted end-to-end walkthrough on fresh `fooddelivery_e2e` DB, capture of compressed redacted screenshots under `docs/screenshots/`, final release audit, and merge plan. *(In the latest verification pass, PostgreSQL integration tests and live `fooddelivery_e2e` browser flows were blocked in the container environment due to unavailable DB credentials/Docker socket access; see Test Strategy below.)*
 
-## 🏗️ Architecture
+---
 
-Modular monolith — one deployable backend, organized by business domain.
+## Architecture
 
-             ┌──────────────────────────┐
-             │   Next.js (App Router)   │
-             │  Cart / Auth / Checkout  │
-             └────────────┬─────────────┘
-                          │ HTTPS + JWT
-             ┌────────────▼─────────────┐
-             │      Spring Boot API     │
-             │  user / restaurant /     │
-             │  order / payment         │
-             └─────┬──────────────┬─────┘
-                   │              │
-                   │              │
-          ┌────────▼──────┐  ┌────▼─────────────┐
-          │ PostgreSQL    │  │ Razorpay API     │
-          │ + PostGIS     │  │ (test mode)      │
-          │ + Flyway      │  └──────────────────┘
-          └───────────────┘
+### Module Boundaries & Event-Driven Flow
 
+```mermaid
+flowchart TD
+    UI["Next.js 16 App Router (Customer, Owner, Driver, Partner, Admin)"]
+    SEC["Spring Security + JwtAuthenticationFilter + RateLimitFilter"]
+    subgraph Monolith ["Spring Boot Modular Monolith (ArchUnit Enforced)"]
+        USER["user (Auth, Roles, Admin Bootstrap)"]
+        REST["restaurant (Storefronts, Menu, Opening Hours, PostGIS Search)"]
+        ORD["order (Pricing, State Machine, Lifecycle, SSE Track)"]
+        PAY["payment (Razorpay Checkout, Verify HMAC, Webhooks, Refunds)"]
+        DEL["delivery (Driver Profiles, PostGIS Dispatch, Pickup/Deliver)"]
+        ADM["admin (Approvals, Suspensions, Force-Cancel, Metrics, Audit)"]
+        NOTIF["notification (Outbox IN_APP / EMAIL / SMS)"]
+        EVT["common.event (Domain Events + AFTER_COMMIT Listener Hooks)"]
+    end
+    DB[("PostgreSQL 15 + PostGIS 3.3 (Flyway V1, V3–V13)")]
+    RZP["Razorpay API (Test Mode)"]
 
-### Why a modular monolith?
-It keeps transactional boundaries simple while the domain packages (`user`, `restaurant`, `order`, `payment`) stay decoupled, so services can be extracted later without rewriting business logic.
+    UI -->|"HTTPS + Bearer JWT / GET Cookie"| SEC
+    SEC --> USER & REST & ORD & PAY & DEL & ADM & NOTIF
+    ORD & PAY & REST & DEL & ADM -->|"Publish Events"| EVT
+    EVT -->|"AFTER_COMMIT + SKIP LOCKED"| DEL & PAY & NOTIF & ORD
+    USER & REST & ORD & PAY & DEL & ADM & NOTIF --> DB
+    PAY --> RZP
+```
 
-### Architecture notes
-Enforced by `ModularMonolithArchitectureTest` (ArchUnit): feature modules cannot access other modules' `.domain..` or `.infrastructure..` packages directly, and core `common` packages (`persistence`, `exception`, `async`, `event`, `DataSeeder`, `SecurityConfig`, `JwtService`, `JwtAuthenticationFilter`, `RateLimitFilter`) have no feature-module dependencies. Cross-module domain events live in `com.fooddelivery.common.event` so downstream modules can subscribe without importing another module's `.domain` package. Known pre-existing exceptions in `common`:
-- `common.config.DevDataSeeder` imports `user` and `restaurant` to seed local dev fixtures.
-- `common.security.CurrentUserService` and `common.security.CustomUserDetailsService` import `user` (`UserRepository`, `UserStatus`).
+**Architecture rules enforced by `ModularMonolithArchitectureTest`**:
+- Feature modules (`user`, `restaurant`, `order`, `payment`, `delivery`, `admin`, `notification`) may not import another module's `.domain..` or `.infrastructure..` packages directly.
+- Core `common` packages (`persistence`, `exception`, `async`, `event`, `DataSeeder`, `SecurityConfig`, `JwtService`, `JwtAuthenticationFilter`, `RateLimitFilter`) have zero feature-module dependencies.
+- Documented pre-existing exceptions in `common`: `DevDataSeeder` (imports `user` & `restaurant` for local dev seeding only) and `CurrentUserService` / `CustomUserDetailsService` (imports `user.domain.UserRepository` & `UserStatus`). See [docs/concurrency.md](docs/concurrency.md) for cross-module lock ordering.
 
-## 🧰 Tech Stack
+### Order & Delivery State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING_PAYMENT: Customer creates order
+    PENDING_PAYMENT --> PAID: verify-payment HMAC or Razorpay webhook
+    PENDING_PAYMENT --> CANCELLED: Customer cancel or Admin force-cancel
+    PAID --> ACCEPTED: Owner accepts
+    PAID --> CANCELLED: Customer cancel or Owner rejects (reason required, refund initiated)
+    ACCEPTED --> PREPARING: Owner starts preparing
+    ACCEPTED --> CANCELLED: Admin force-cancel (refund initiated)
+    PREPARING --> READY: Owner marks ready (AFTER_COMMIT driver dispatch)
+    PREPARING --> CANCELLED: Admin force-cancel (refund initiated)
+    READY --> OUT_FOR_DELIVERY: Assigned driver picks up
+    READY --> CANCELLED: Admin force-cancel (release driver + refund)
+    OUT_FOR_DELIVERY --> DELIVERED: Driver marks delivered
+    OUT_FOR_DELIVERY --> CANCELLED: Admin force-cancel (release driver + refund)
+    DELIVERED --> [*]
+    CANCELLED --> [*]
+```
+
+> **Notes**: `PENDING_ACCEPTANCE` remains in `OrderStatus` solely as an unused legacy enum value. If a valid Razorpay payment webhook or `verify-payment` arrives after an order is already `CANCELLED`, payment capture is logged and an automatic refund row (`PENDING`) is recorded and processed asynchronously.
+
+---
+
+## Tech Stack
 
 | Layer | Technology |
 |---|---|
-| Frontend | Next.js, React, TypeScript, Tailwind CSS |
-| Backend | Java 21, Spring Boot, Spring Security |
-| Database | PostgreSQL 15, PostGIS, Hibernate/JPA |
-| Migrations | Flyway |
-| Payments | Razorpay (Java SDK + Checkout.js) |
-| Auth | JWT, BCrypt password hashing |
-| Delivery | Docker, Render, GitHub Actions |
+| Frontend | Next.js 16.5.1 (App Router, `output: standalone`), React 19.3, TypeScript 5.9, Tailwind CSS v4, Lucide icons |
+| Backend | Java 21, Spring Boot 3.4.5, Spring Security, Spring Data JPA, ArchUnit |
+| Database & Spatial | PostgreSQL 15, PostGIS 3.3 (`ST_DWithin`, `ST_Distance`), Flyway migrations (`V1`, `V3`–`V13`) |
+| Payments | Razorpay Java SDK + Razorpay Checkout.js (test mode, HMAC-SHA256 verification) |
+| Testing | JUnit 5, Spring Boot Test, Mockito, Vitest 4.1, React Testing Library 16.3, Playwright |
+| CI & Tooling | GitHub Actions (`.github/workflows/backend-ci.yml`, `frontend-ci.yml`), ESLint 9, Docker |
 
-## 📁 Project Structure
-foodieflow-saas/
+---
+
+## Project Structure
+
+```text
+FoodDelivery/
 ├── backend/
-│ ├── src/main/java/com/fooddelivery/
-│ │ ├── common/ # security, config, shared utilities
-│ │ ├── user/ # domain, API, persistence
-│ │ ├── restaurant/ # menu + geospatial search
-│ │ ├── order/ # order lifecycle + events
-│ │ └── payment/ # provider integration
-│ ├── src/main/resources/db/migration/
-│ ├── Dockerfile
-│ └── build.gradle.kts
+│   ├── src/main/java/com/fooddelivery/
+│   │   ├── admin/         # admin operations, audit logs, metrics
+│   │   ├── common/        # security, rate limit filter, config, shared events
+│   │   ├── delivery/      # driver onboarding, PostGIS dispatch, delivery lifecycle
+│   │   ├── notification/  # V13 outbox, inbox API, email/sms dispatch & retention
+│   │   ├── order/         # server pricing, state machine, lifecycle, SSE tracking
+│   │   ├── payment/       # Razorpay SDK, HMAC verification, webhooks, refunds
+│   │   ├── restaurant/    # storefront management, opening hours, menu, spatial search
+│   │   └── user/          # JWT auth, user roles, admin bootstrap
+│   ├── src/main/resources/db/migration/   # Flyway V1, V3–V13 (immutable)
+│   └── build.gradle.kts
 ├── frontend/
-│ ├── src/app/ # App Router pages
-│ ├── src/components/ # Cart, Checkout, Auth UI
-│ ├── src/context/ # Cart state
-│ ├── src/lib/api.ts # typed API client
-│ └── Dockerfile
+│   ├── src/app/           # /, /login, /register, /restaurants/[id], /orders/[id]/track,
+│   │                      # /profile/orders, /notifications, /owner, /owner/orders,
+│   │                      # /driver, /partner/restaurant, /partner/driver, /admin
+│   ├── src/components/    # Navbar, Checkout, CartDrawer, ui/* accessible primitives
+│   ├── src/context/       # Hydration-safe CartContext
+│   ├── src/lib/           # Typed API client, auth token helpers, format & currency utils
+│   └── src/__tests__/     # Vitest + Testing Library suites (15 files, 63 tests)
+├── docs/                  # architecture.md, concurrency.md, database.md, system-design.md
+├── scripts/               # simulate-payment.ps1
 └── .github/workflows/
+```
 
+---
 
-## 🔌 Core Endpoints
+## Quick Start (Windows PowerShell)
 
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/api/v1/auth/register` | Create an account |
-| POST | `/api/v1/auth/login` | Obtain a JWT |
-| GET | `/api/v1/restaurants?lat=&lng=&radiusMeters=&q=&cuisine=` | Nearby or filtered restaurants |
-| POST | `/api/v1/restaurants/{id}/orders` | Create order + payment session |
-| POST | `/api/v1/orders/{id}/verify-payment` | Verify Razorpay checkout signature |
-| POST | `/api/v1/orders/{id}/cancel` | Customer cancels own unpaid/paid order |
-| GET | `/api/v1/owner/restaurants/{id}/orders` | Owner paid order board |
-| POST | `/api/v1/owner/restaurants/{id}/orders/{orderId}/{accept\|reject\|preparing\|ready}` | Owner order lifecycle transitions |
-| POST | `/api/v1/driver/onboard` | Customer applies as delivery driver |
-| PATCH / POST | `/api/v1/driver/{availability,location}` | Driver availability toggle and latest GPS ping |
-| POST | `/api/v1/driver/orders/{orderId}/{pickup\|deliver}` | Driver pickup and delivery transitions |
-| GET | `/api/v1/orders/{id}/delivery` | Customer delivery partner & coarse location view |
-| GET / POST | `/api/v1/admin/restaurants/**` | Admin restaurant list, approve, reject, suspend, reinstate |
-| GET / POST | `/api/v1/admin/drivers/**` | Admin driver list, approve, suspend, reinstate |
-| GET / POST | `/api/v1/admin/users/**` | Admin user search, suspend, activate |
-| GET / POST | `/api/v1/admin/orders/**` | Admin order monitor, detail, force-cancel, release-driver |
-| GET | `/api/v1/admin/{metrics,audit-logs}` | Windowed platform metrics and append-only audit logs |
-| GET / POST | `/api/v1/notifications/**` | Authenticated user in-app notifications, unread count, mark read / read-all |
+> **Profile safety**: The default Spring profile seeds no test data. Activate `dev` explicitly (`$env:SPRING_PROFILES_ACTIVE = "dev"`) only for local development. Production deployments use `SPRING_PROFILES_ACTIVE=prod` with environment-variable secrets only.
 
-## 💻 Running locally (Windows PowerShell)
-
-> **Note:** The default Spring profile is safe (no test data seeded). Activate `dev` explicitly (`$env:SPRING_PROFILES_ACTIVE = "dev"`) to load `application-dev.yaml` and `DevDataSeeder`. Deployments must use `SPRING_PROFILES_ACTIVE=prod` with environment-variable secrets only.
-
-1. Ensure PostgreSQL + PostGIS (`foodieflow-db`) is running and create the local databases:
+1. **Start PostgreSQL + PostGIS (`foodieflow-db`) and create isolated databases**:
    ```powershell
    docker exec foodieflow-db psql -U postgres -c "CREATE DATABASE fooddelivery;"
    docker exec foodieflow-db psql -U postgres -c "CREATE DATABASE fooddelivery_test;"
    ```
 
-2. Copy `backend/application-dev.yaml.example` to `backend/src/main/resources/application-dev.yaml` (gitignored) and fill in local values, and export the active `dev` profile (or all required environment variables) in PowerShell:
+2. **Configure local environment variables (`backend/application-dev.yaml.example` -> `backend/src/main/resources/application-dev.yaml`, gitignored)**:
    ```powershell
    $env:SPRING_PROFILES_ACTIVE = "dev"
    $env:SPRING_DATASOURCE_URL = "jdbc:postgresql://localhost:5432/fooddelivery"
@@ -172,24 +166,80 @@ foodieflow-saas/
    $env:RAZORPAY_WEBHOOK_SECRET = "<razorpay-webhook-secret>"
    ```
 
-3. Run backend tests (tests require only the `foodieflow-db` container and the `fooddelivery_test` database; the Gradle `test` task already sets `SPRING_DATASOURCE_URL` and fake test-only secrets):
+3. **Run backend tests against `fooddelivery_test`** (`backend/build.gradle.kts` isolates `SPRING_DATASOURCE_URL` to `fooddelivery_test` and sets `APP_SCHEDULING_ENABLED=false` + fake test secrets):
    ```powershell
    Set-Location backend
    ./gradlew clean test
    ```
 
-4. Copy `frontend/.env.example` to `frontend/.env.local` if desired (defaults to Pune `18.5204, 73.8567` and `http://localhost:8081/api/v1`), then run frontend checks (`npm test`, `npm run lint`, `npx tsc --noEmit`, `npm run build`) and start the backend and frontend:
+4. **Run frontend checks & start both apps**:
    ```powershell
+   # Terminal 1: Backend API on :8081
    Set-Location backend
    ./gradlew bootRun
    ```
    ```powershell
+   # Terminal 2: Frontend checks & dev server on :3000
    Set-Location frontend
+   npm run lint
+   npx tsc --noEmit
    npm test
+   npm run build
+   npm audit --omit=dev
    npm run dev
    ```
+   Seeded local `dev` accounts (`DevDataSeeder`, password `password123`): `customer@test.com`, `owner@test.com`, `admin@test.com`.
 
-5. Simulate a Razorpay payment webhook locally (with `$env:RAZORPAY_WEBHOOK_SECRET` set):
+5. **Simulate a local Razorpay payment webhook**:
    ```powershell
    ./scripts/simulate-payment.ps1 -OrderId <order-uuid> -RazorpayOrderId <order_rzp_id> -AmountInCents <total-paise>
    ```
+
+---
+
+## Test Strategy & Verified Counts
+
+| Suite | Scope | Verified Result |
+|---|---|---|
+| **Frontend Lint & Types** | ESLint (`eslint-config-next`) + `tsc --noEmit` | **Passed** (`0` lint errors/warnings, `0` TS errors) |
+| **Frontend Unit & Component (`vitest`)** | Hydration safety (`hydrateRoot`), WCAG CSS token contrast, heading order & label coverage on every page, cart/checkout, customer order tracking, owner board & menu/hours, driver GPS throttle & states, partner onboarding, admin tabs/dialogs/cards | **15 files, 63 / 63 tests passed** |
+| **Frontend Production Build & Audit** | `next build` + `npm audit --omit=dev` | **Passed** (16 routes built, `0` production vulnerabilities) |
+| **Frontend Browser Smoke (`next start`, Playwright)** | `360px`, `768px`, `1280px` public routes, keyboard `Tab` pass, unauth redirects on `/owner`, `/owner/orders`, `/driver`, `/admin`, `/partner/*` | **Passed** (`0` horizontal overflow, `CLS = 0` at 360/768/1280) |
+| **Backend ArchUnit & Unit Suites** | `ModularMonolithArchitectureTest` (4), `OrderStateMachineTest` (5), `OrderServiceTest` (7), `RazorpayPaymentGatewayTest` (2) | **4 classes, 18 / 18 tests passed** |
+| **Backend Postgres Integration & Concurrency Suites** | 17 `@SpringBootTest` + Flyway classes (`77` test methods covering search, payment verification + rate limit, lifecycle, refunds, 20x dispatch & admin races, notification outbox & concurrency) on `fooddelivery_test` | **Compiled (`testClasses` passed); runtime blocked in WSL container** (`PSQLException: FATAL: password authentication failed for user "postgres"` on `127.0.0.1:5432`) |
+
+---
+
+## Verified Bugs Caught & Fixed During Development
+
+1. **Webhook signature verification & idempotency**: Early webhook handling risked accepting forged or replayed payloads; hardened `PaymentWebhookController` + `RazorpayPaymentGateway` to compute constant-time HMAC-SHA256 against `X-Razorpay-Signature`, persist `webhook_event_logs` for event deduplication, validate paid amount & `INR` currency, and trigger refunds when valid payments arrive for already-cancelled orders.
+2. **Unpaid-order lifecycle bypass**: Prevented owners from accepting or preparing `PENDING_PAYMENT` orders by locking transitions inside `OrderStateMachine` (`PAID -> ACCEPTED -> PREPARING -> READY`) with conditional `UPDATE ... WHERE status = :expected` queries and filtering unpaid orders out of owner endpoints.
+3. **Flyway migration drift vs JPA entities**: Validated entity column types, check constraints, and indexes against Flyway `V1` and `V3`–`V13` under `spring.jpa.hibernate.ddl-auto=validate` (`V7__align_schema_with_entities.sql` and subsequent migrations), ensuring startup fails immediately on any schema mismatch.
+4. **Tests wiping the local dev database**: Configured Gradle's `test` task in `backend/build.gradle.kts` to bind `SPRING_DATASOURCE_URL` explicitly to `jdbc:postgresql://localhost:5432/fooddelivery_test` with isolated test-only credentials so running `./gradlew test` never touches the `fooddelivery` development database.
+5. **Driver dispatch race & cross-module lock deadlock**: Fixed concurrent driver double-assignment across simultaneous `OrderReadyEvent` and driver availability/location updates using PostGIS `ST_DWithin` + `FOR UPDATE SKIP LOCKED`, enforcing deterministic lock ordering ([docs/concurrency.md](docs/concurrency.md)) verified by 20-thread concurrency tests (`DispatchAndConcurrencyIntegrationTest`).
+
+---
+
+## Known Limitations
+
+- **Notification delivery & providers**: Notifications are written after commit in a separate `REQUIRES_NEW` transaction (`@TransactionalEventListener(AFTER_COMMIT)` — best-effort rather than a same-transaction transactional outbox; a process crash between business commit and listener execution loses the notification). `EmailSender` and `SmsSender` currently use logging-only implementations (`LoggingEmailSender` / `LoggingSmsSender`, configured via `app.notifications.{email,sms}.provider=log`) that mask recipient addresses and do not deliver external emails or SMS messages.
+- **Resuming a pending payment is not implemented**: If a customer closes Razorpay Checkout on a `PENDING_PAYMENT` order, they cannot re-open Checkout for that order (they can cancel the pending order and place a new order).
+- **Opening hours are informational only**: Restaurant opening hours (`restaurant_opening_hours`) are stored, editable by owners, and rendered on storefronts, but are not enforced to block ordering when closed.
+- **JWT is stored in `localStorage`**: The frontend stores the bearer JWT in `localStorage` (`foodieflow_jwt`) for authenticated SPA mutations alongside the `HttpOnly; SameSite=Lax` cookie used for `GET`/`HEAD`/SSE; any XSS vulnerability could access `localStorage` (mitigated by strict React escaping without `dangerouslySetInnerHTML`).
+- **Verify-payment with a real Razorpay payment was verified manually by the owner only**: End-to-end checkout against a live Razorpay test-mode transaction was verified manually by the repository owner only; automated CI and integration tests verify HMAC-SHA256 signature verification against test secrets.
+  - _Owner manual verification record (to fill):_ Date: `YYYY-MM-DD` | Razorpay Payment ID: `pay_xxxxxxxxxxxxxx` | Notes: `<fill after manual live checkout>`
+- **Operational constraints**:
+  - `RESTAURANT_OWNER` and `DRIVER` accounts cannot place customer orders (`POST /api/v1/restaurants/{id}/orders` is `CUSTOMER`-only).
+  - Stuck `READY` or `OUT_FOR_DELIVERY` deliveries have no automated driver timeout; admins resolve them via `release-driver` or `force-cancel`.
+  - Restaurants with `NULL` PostGIS location cannot be auto-dispatched and remain `READY`.
+  - Only the latest driver coordinate (`current_location`) is persisted; customers see a 3-decimal coarse coordinate strictly while `OUT_FOR_DELIVERY`.
+  - Refunds on simulated local payments (`scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries until tested with a real test-mode capture ID.
+  - CSRF is disabled because mutating endpoints require `Authorization: Bearer` headers while the `HttpOnly; SameSite=Lax` cookie applies only to `GET`/`HEAD` requests.
+  - `docs/screenshots/` is omitted pending Phase 8 live `fooddelivery_e2e` database execution outside this container.
+
+---
+
+## Roadmap
+
+1. **Phase 8 (Next)**: Run full PostgreSQL integration suite on `fooddelivery_test`, execute scripted end-to-end journeys on fresh `fooddelivery_e2e`, capture redacted UI screenshots under `docs/screenshots/`, complete final release audit, and merge to `main`.
+2. **Post-MVP Hardening**: Same-transaction `notification_outbox` persistence, pluggable SMTP/SES + Twilio providers, pending-payment checkout resumption, automated driver assignment timeout/re-dispatch, and opening-hour checkout enforcement.
