@@ -20,3 +20,4 @@ backend/order_request*.json
 backend/webhook_payload*.json
 backend/generate_sig.py
 backend/test_signature.py
+fooddelivery_backup.sql
