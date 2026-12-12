@@ -127,6 +127,7 @@ describe("Design tokens contrast, reduced-motion, and route boundaries", () => {
       "driver",
       "partner/driver",
       "partner/restaurant",
+      "admin",
     ];
     for (const rel of routeDirs) {
       const dir = path.join(APP_DIR, rel);
