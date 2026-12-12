@@ -1,5 +1,7 @@
 package com.fooddelivery.order.application;
 
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -50,12 +52,13 @@ public class OrderSseEventListener {
         );
     }
 
+    @Order(Ordered.HIGHEST_PRECEDENCE)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderReady(OrderReadyEvent event) {
         trackingService.emitStatus(
                 event.orderId(),
                 OrderStatus.READY,
-                "Your order is ready. Assigning a delivery partner."
+                "Your order is ready for pickup."
         );
     }
 

@@ -123,7 +123,7 @@ public class OrderTrackingService {
             case PAID, PENDING_ACCEPTANCE -> "Payment confirmed. Waiting for the restaurant to accept.";
             case ACCEPTED -> "The restaurant accepted your order.";
             case PREPARING -> "The restaurant is preparing your order.";
-            case READY -> "Your order is ready. Assigning a delivery partner.";
+            case READY -> "Your order is ready for pickup.";
             case OUT_FOR_DELIVERY -> "Your order is on the way.";
             case DELIVERED -> "Delivered. Enjoy your meal.";
             case CANCELLED -> (rejectionReason != null && !rejectionReason.isBlank())

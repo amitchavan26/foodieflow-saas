@@ -109,7 +109,16 @@ function TrackOrderContent() {
         setCurrentStatus(fetched.status);
         void fetchOrderDelivery(orderId)
           .then((d) => {
-            if (!cancelled) setDelivery(d);
+            if (!cancelled) {
+              setDelivery(d);
+              if (fetched.status === "READY" && d.assigned) {
+                setStatusMessage((prev) =>
+                  prev.toLowerCase().includes("assign") || prev === "Waiting for live updates..."
+                    ? `${d.driverFirstName || "Your driver"} has been assigned and is heading to the restaurant.`
+                    : prev,
+                );
+              }
+            }
           })
           .catch(() => {});
         setStatusMessage(

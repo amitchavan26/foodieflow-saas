@@ -336,6 +336,20 @@ class DriverOnboardingAndManagementIntegrationTest {
         String driverOrdersBody = driverOrdersRes.getResponse().getContentAsString();
         assertThat(driverOrdersBody).doesNotContain("6000000001", "drv-custA@test.com", "6000000099");
 
+        // Check explicit privacy keys absent on serialized JSON responses
+        JsonNode driverOrdersJson = objectMapper.readTree(driverOrdersBody).get("content").get(0);
+        assertThat(driverOrdersJson.has("email")).isFalse();
+        assertThat(driverOrdersJson.has("phone")).isFalse();
+        assertThat(driverOrdersJson.has("customerEmail")).isFalse();
+        assertThat(driverOrdersJson.has("customerPhone")).isFalse();
+
+        // Unauthenticated & unknown order on GET /delivery
+        mockMvc.perform(get("/api/v1/orders/" + order.getId() + "/delivery"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/orders/" + UUID.randomUUID() + "/delivery")
+                        .header("Authorization", "Bearer " + customerAToken))
+                .andExpect(status().isNotFound());
+
         // Customer A delivery info while READY/ASSIGNED -> coarse location must be NULL!
         // Customer B reading Customer A's delivery info -> 404
         mockMvc.perform(get("/api/v1/orders/" + order.getId() + "/delivery")
@@ -378,6 +392,11 @@ class DriverOnboardingAndManagementIntegrationTest {
                 .andReturn();
         String custDeliveryBody = custDeliveryRes.getResponse().getContentAsString();
         assertThat(custDeliveryBody).doesNotContain("6000000010", "drv-a@test.com", "KA01A1111");
+        JsonNode custDeliveryJson = objectMapper.readTree(custDeliveryBody);
+        assertThat(custDeliveryJson.has("phone")).isFalse();
+        assertThat(custDeliveryJson.has("email")).isFalse();
+        assertThat(custDeliveryJson.has("driverPhone")).isFalse();
+        assertThat(custDeliveryJson.has("driverEmail")).isFalse();
 
         // Owner board shows PICKED_UP & driverFirstName
         mockMvc.perform(get("/api/v1/owner/restaurants/" + restaurantId + "/orders")
@@ -417,7 +436,27 @@ class DriverOnboardingAndManagementIntegrationTest {
                 .andExpect(jsonPath("$.coarseLatitude").value(nullValue()))
                 .andExpect(jsonPath("$.coarseLongitude").value(nullValue()));
 
-        // Driver SUSPENDED or PENDING_APPROVAL gets 403/409
+        // Driver profile contains NO email/phone fields; invalid availability {online: null} -> 400
+        MvcResult profRes = mockMvc.perform(get("/api/v1/driver/profile")
+                        .header("Authorization", "Bearer " + driverAToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode profJson = objectMapper.readTree(profRes.getResponse().getContentAsString());
+        assertThat(profJson.has("email")).isFalse();
+        assertThat(profJson.has("phone")).isFalse();
+
+        mockMvc.perform(patch("/api/v1/driver/availability")
+                        .header("Authorization", "Bearer " + driverAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"online\":null}"))
+                .andExpect(status().isBadRequest());
+
+        // Pickup on already-DELIVERED order -> 409
+        mockMvc.perform(post("/api/v1/driver/orders/" + order.getId() + "/pickup")
+                        .header("Authorization", "Bearer " + driverAToken))
+                .andExpect(status().isConflict());
+
+        // Driver SUSPENDED -> 403; PENDING_APPROVAL -> 409 on availability/location
         partnerB.setStatus(DeliveryPartnerStatus.SUSPENDED);
         deliveryPartnerRepository.save(partnerB);
         mockMvc.perform(patch("/api/v1/driver/availability")
@@ -425,6 +464,19 @@ class DriverOnboardingAndManagementIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"online\":true}"))
                 .andExpect(status().isForbidden());
+
+        partnerB.setStatus(DeliveryPartnerStatus.PENDING_APPROVAL);
+        deliveryPartnerRepository.save(partnerB);
+        mockMvc.perform(patch("/api/v1/driver/availability")
+                        .header("Authorization", "Bearer " + driverBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"online\":true}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/driver/location")
+                        .header("Authorization", "Bearer " + driverBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"latitude\":12.97,\"longitude\":77.59}"))
+                .andExpect(status().isConflict());
     }
 
     private DeliveryPartner createApprovedDriver(User applicant, String vehicle, String license) throws Exception {

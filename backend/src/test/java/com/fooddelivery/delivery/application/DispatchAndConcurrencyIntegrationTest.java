@@ -3,6 +3,8 @@ package com.fooddelivery.delivery.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
@@ -193,7 +195,7 @@ class DispatchAndConcurrencyIntegrationTest {
 
     @Test
     @WithMockUser(username = "disp-owner@test.com", roles = {"RESTAURANT_OWNER"})
-    void markReady_afterCommit_triggersAutomaticDispatchAndSseLifecycle() {
+    void markReady_afterCommit_triggersAutomaticDispatchAndSseLifecycleInOrder() {
         Instant now = Instant.now();
         DeliveryPartner drv = saveOnlineDriver("drv-sse@test.com", "Vikram Rider", "6100000022",
                 12.9717, 77.5947, now, now.minusSeconds(100));
@@ -204,14 +206,82 @@ class DispatchAndConcurrencyIntegrationTest {
         Order reloaded = orderRepository.findById(preparing.getId()).orElseThrow();
         assertThat(reloaded.getStatus()).isEqualTo(OrderStatus.READY);
         assertThat(reloaded.getDeliveryPartnerId()).isEqualTo(drv.getUserId());
-        verify(trackingService).emitStatus(eq(preparing.getId()), eq(OrderStatus.READY), eq("Your order is ready. Assigning a delivery partner."));
-        verify(trackingService).emitStatus(eq(preparing.getId()), eq(OrderStatus.READY), eq("Vikram has been assigned and is heading to the restaurant."));
+
+        var orderVerifier = inOrder(trackingService);
+        orderVerifier.verify(trackingService).emitStatus(
+                eq(preparing.getId()),
+                eq(OrderStatus.READY),
+                eq("Your order is ready for pickup."));
+        orderVerifier.verify(trackingService).emitStatus(
+                eq(preparing.getId()),
+                eq(OrderStatus.READY),
+                eq("Vikram has been assigned and is heading to the restaurant."));
 
         driverService.pickupOrder(drv.getUserId(), preparing.getId());
-        verify(trackingService).emitStatus(eq(preparing.getId()), eq(OrderStatus.OUT_FOR_DELIVERY), any());
+        orderVerifier.verify(trackingService).emitStatus(eq(preparing.getId()), eq(OrderStatus.OUT_FOR_DELIVERY), any());
 
         driverService.deliverOrder(drv.getUserId(), preparing.getId());
-        verify(trackingService).emitStatus(eq(preparing.getId()), eq(OrderStatus.DELIVERED), any());
+        orderVerifier.verify(trackingService).emitStatus(eq(preparing.getId()), eq(OrderStatus.DELIVERED), any());
+    }
+
+    @Test
+    @WithMockUser(username = "disp-owner@test.com", roles = {"RESTAURANT_OWNER"})
+    void markReady_withNoDriver_emitsOnlyReadyForPickup() {
+        Order preparing = saveOrder(OrderStatus.PREPARING, null);
+
+        orderService.markReady(restaurantId, preparing.getId());
+
+        Order reloaded = orderRepository.findById(preparing.getId()).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(OrderStatus.READY);
+        assertThat(reloaded.getDeliveryPartnerId()).isNull();
+        verify(trackingService).emitStatus(
+                eq(preparing.getId()),
+                eq(OrderStatus.READY),
+                eq("Your order is ready for pickup."));
+        verify(trackingService, never()).emitStatus(
+                eq(preparing.getId()),
+                eq(OrderStatus.READY),
+                eq("Your driver has been assigned and is heading to the restaurant."));
+    }
+
+    @Test
+    void deliverOrder_whenWaitingReadyOrderExists_assignsItImmediately() {
+        Instant now = Instant.now();
+        DeliveryPartner drv = saveOnlineDriver("drv-wait@test.com", "Relay Rider", "6100000023",
+                12.9717, 77.5947, now, now.minusSeconds(200));
+        Order first = saveOrder(OrderStatus.READY, now.minusSeconds(20));
+        assertThat(dispatchService.dispatchOrder(first.getId())).isTrue();
+
+        Order waiting = saveOrder(OrderStatus.READY, now.minusSeconds(10));
+        assertThat(dispatchService.dispatchOrder(waiting.getId())).isFalse();
+        assertThat(orderRepository.findById(waiting.getId()).orElseThrow().getDeliveryPartnerId()).isNull();
+
+        driverService.pickupOrder(drv.getUserId(), first.getId());
+        driverService.deliverOrder(drv.getUserId(), first.getId());
+
+        Order waitingReloaded = orderRepository.findById(waiting.getId()).orElseThrow();
+        assertThat(waitingReloaded.getDeliveryPartnerId()).isEqualTo(drv.getUserId());
+        assertThat(deliveryPartnerRepository.findById(drv.getId()).orElseThrow().getStatus())
+                .isEqualTo(DeliveryPartnerStatus.BUSY);
+    }
+
+    @Test
+    void dispatchSelection_deterministicIdTieBreak_whenDistanceAndAvailableSinceEqual() {
+        Instant fixedAvail = Instant.parse("2026-01-01T10:00:00Z");
+        Instant now = Instant.now();
+        DeliveryPartner d1 = saveOnlineDriver("tie-1@test.com", "Tie One", "6100000024",
+                12.9750, 77.5946, now, fixedAvail);
+        DeliveryPartner d2 = saveOnlineDriver("tie-2@test.com", "Tie Two", "6100000025",
+                12.9750, 77.5946, now, fixedAvail);
+
+        UUID expectedWinnerUserId = d1.getId().toString().compareTo(d2.getId().toString()) <= 0
+                ? d1.getUserId()
+                : d2.getUserId();
+
+        Order readyOrder = saveOrder(OrderStatus.READY, now);
+        assertThat(dispatchService.dispatchOrder(readyOrder.getId())).isTrue();
+        assertThat(orderRepository.findById(readyOrder.getId()).orElseThrow().getDeliveryPartnerId())
+                .isEqualTo(expectedWinnerUserId);
     }
 
     @Test

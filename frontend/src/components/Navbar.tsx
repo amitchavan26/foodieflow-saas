@@ -20,7 +20,7 @@ function subscribeAuth(callback: () => void) {
 }
 
 function getAuthSnapshot() {
-  return Boolean(getToken());
+  return getToken();
 }
 
 export default function Navbar() {
@@ -29,18 +29,19 @@ export default function Navbar() {
   const { items, clearCart, totalInCents } = useCart();
 
   const isHydrated = useSyncExternalStore(emptySubscribe, () => true, () => false);
-  const isLoggedIn = useSyncExternalStore(subscribeAuth, getAuthSnapshot, () => false);
-  const [me, setMe] = useState<UserMeResponse | null>(null);
+  const token = useSyncExternalStore(subscribeAuth, getAuthSnapshot, () => null);
+  const isLoggedIn = Boolean(token);
+  const [meState, setMeState] = useState<{ token: string; user: UserMeResponse } | null>(null);
 
   useEffect(() => {
-    if (!isLoggedIn) {
+    if (!token) {
       return;
     }
     let cancelled = false;
     fetchMe()
       .then((profile) => {
         if (!cancelled) {
-          setMe(profile);
+          setMeState({ token, user: profile });
         }
       })
       .catch(() => {
@@ -49,15 +50,14 @@ export default function Navbar() {
     return () => {
       cancelled = true;
     };
-  }, [isLoggedIn]);
+  }, [token]);
 
-  const activeUser = isLoggedIn ? me : null;
+  const activeUser = token && meState?.token === token ? meState.user : null;
 
   const handleLogout = () => {
     removeToken();
     clearCart();
-    setMe(null);
-    window.dispatchEvent(new Event("auth-change"));
+    setMeState(null);
     router.push("/login");
   };
 
