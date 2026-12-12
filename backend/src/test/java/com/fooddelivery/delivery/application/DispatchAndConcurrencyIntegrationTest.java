@@ -118,6 +118,11 @@ class DispatchAndConcurrencyIntegrationTest {
         // Out of range driver (> 15 km away, ~22 km south)
         saveOnlineDriver("drv-oor@test.com", "OutOfRange Driver", "6100000012",
                 12.7700, 77.5946, now.minusSeconds(10), now.minusSeconds(600));
+        // Suspended driver right at restaurant -> must never be dispatched
+        DeliveryPartner suspended = saveOnlineDriver("drv-susp@test.com", "Suspended Driver", "6100000015",
+                12.9716, 77.5946, now.minusSeconds(5), now.minusSeconds(700));
+        suspended.setStatus(DeliveryPartnerStatus.SUSPENDED);
+        deliveryPartnerRepository.save(suspended);
         // Two equidistant near drivers (~0.5 km), one idle earlier
         DeliveryPartner nearNewerIdle = saveOnlineDriver("drv-near2@test.com", "Near Newer", "6100000013",
                 12.9760, 77.5946, now.minusSeconds(15), now.minusSeconds(100));

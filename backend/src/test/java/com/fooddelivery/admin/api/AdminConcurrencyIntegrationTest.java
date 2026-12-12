@@ -178,43 +178,65 @@ class AdminConcurrencyIntegrationTest {
 
     @Test
     void concurrentReleaseDriverVsDispatchRetry_noDoubleAssignmentOrOrphanBusyDriver() throws Exception {
-        Order order = saveReadyOrder();
-        assertThat(dispatchService.dispatchOrder(order.getId())).isTrue();
-
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 20; round++) {
+                driver1 = deliveryPartnerRepository.findById(driver1.getId()).orElseThrow();
+                driver1.setStatus(DeliveryPartnerStatus.ONLINE);
+                driver1.updateLocation(12.9716, 77.5946, Instant.now());
+                driver1.setAvailableSince(Instant.now().minusSeconds(120));
+                deliveryPartnerRepository.saveAndFlush(driver1);
 
-        Future<Integer> releaseFuture = pool.submit(() -> {
-            ready.countDown();
-            start.await();
-            return mockMvc.perform(post("/api/v1/admin/orders/" + order.getId() + "/release-driver")
-                            .header("Authorization", "Bearer " + adminToken)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"reason\":\"Slow arrival\"}"))
-                    .andReturn().getResponse().getStatus();
-        });
-        Future<Integer> dispatchFuture = pool.submit(() -> {
-            ready.countDown();
-            start.await();
-            return dispatchService.retryUnassignedReadyOrders();
-        });
+                driver2 = deliveryPartnerRepository.findById(driver2.getId()).orElseThrow();
+                driver2.setStatus(DeliveryPartnerStatus.ONLINE);
+                driver2.updateLocation(12.9750, 77.5946, Instant.now());
+                driver2.setAvailableSince(Instant.now().minusSeconds(60));
+                deliveryPartnerRepository.saveAndFlush(driver2);
 
-        ready.await();
-        start.countDown();
-        assertThat(releaseFuture.get()).isEqualTo(200);
-        dispatchFuture.get();
-        pool.shutdown();
+                Order order = saveReadyOrder();
+                assertThat(dispatchService.dispatchOrder(order.getId())).isTrue();
 
-        var deliveries = deliveryRepository.findAll();
-        assertThat(deliveries).hasSize(1);
-        Order finalOrder = orderRepository.findById(order.getId()).orElseThrow();
-        assertThat(finalOrder.getDeliveryPartnerId()).isEqualTo(deliveries.get(0).getDriverUserId());
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
 
-        long busyCount = deliveryPartnerRepository.findAll().stream()
-                .filter(p -> p.getStatus() == DeliveryPartnerStatus.BUSY)
-                .count();
-        assertThat(busyCount).isEqualTo(1);
+                int roundNum = round;
+                Future<Integer> releaseFuture = pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return mockMvc.perform(post("/api/v1/admin/orders/" + order.getId() + "/release-driver")
+                                    .header("Authorization", "Bearer " + adminToken)
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content("{\"reason\":\"Slow arrival round " + roundNum + "\"}"))
+                            .andReturn().getResponse().getStatus();
+                });
+                Future<Integer> dispatchFuture = pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return dispatchService.retryUnassignedReadyOrders();
+                });
+
+                ready.await();
+                start.countDown();
+                assertThat(releaseFuture.get()).isEqualTo(200);
+                dispatchFuture.get();
+
+                var deliveries = deliveryRepository.findByOrderId(order.getId()).stream().toList();
+                assertThat(deliveries).hasSize(1);
+                Order finalOrder = orderRepository.findById(order.getId()).orElseThrow();
+                assertThat(finalOrder.getDeliveryPartnerId()).isEqualTo(deliveries.get(0).getDriverUserId());
+
+                long busyCount = deliveryPartnerRepository.findAll().stream()
+                        .filter(p -> p.getStatus() == DeliveryPartnerStatus.BUSY)
+                        .count();
+                assertThat(busyCount).isEqualTo(1);
+
+                // Clean order & delivery before next round
+                deliveryRepository.deleteAll();
+                orderRepository.deleteAll();
+            }
+        } finally {
+            pool.shutdown();
+        }
     }
 
     private Order saveReadyOrder() {

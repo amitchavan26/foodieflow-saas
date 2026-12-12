@@ -225,7 +225,14 @@ class AdminOperationsIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
 
-        // Verify audit logs created ONLY for mutations (reject, approve, suspend, reinstate = 4 rows)
+        // Verify audit logs created ONLY for mutations (reject, approve, suspend, reinstate = 4 rows),
+        // and restaurant response leaks no passwordHash/phone
+        MvcResult restList = mockMvc.perform(get("/api/v1/admin/restaurants")
+                        .header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(restList.getResponse().getContentAsString()).doesNotContain("passwordHash", "\"phone\"", "5000000010");
+
         mockMvc.perform(get("/api/v1/admin/audit-logs?targetType=RESTAURANT")
                         .header("Authorization", "Bearer " + admin1Token))
                 .andExpect(status().isOk())
@@ -244,7 +251,16 @@ class AdminOperationsIntegrationTest {
         assertThat(userJson.has("passwordHash")).isFalse();
         assertThat(userJson.has("phone")).isFalse();
 
-        // Admin cannot suspend self, activate self, or suspend/activate another admin -> 409
+        // Users listing: size cap > 100, bad sort, and LIKE wildcard escaping
+        mockMvc.perform(get("/api/v1/admin/users?size=101").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/users?sort=passwordHash").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/users?q=%25_nope").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty());
+
+        // Admin cannot suspend self, activate self, or suspend/activate another admin or last active admin -> 409
         mockMvc.perform(post("/api/v1/admin/users/" + admin1.getId() + "/suspend")
                         .header("Authorization", "Bearer " + admin1Token))
                 .andExpect(status().isConflict());
@@ -259,6 +275,11 @@ class AdminOperationsIntegrationTest {
         mockMvc.perform(post("/api/v1/admin/users/" + admin2.getId() + "/activate")
                         .header("Authorization", "Bearer " + admin1Token))
                 .andExpect(status().isConflict());
+        // Last active admin protection when a non-self actor attempts to suspend/activate the sole active admin
+        assertThatThrownBy(() -> adminUserService.suspendUser(admin1.getId(), admin2.getId(), "Last admin"))
+                .hasMessageContaining("last active admin");
+        assertThatThrownBy(() -> adminUserService.activateUser(admin1.getId(), admin2.getId(), "Last admin"))
+                .hasMessageContaining("last active admin");
 
         // Suspend customer -> existing JWT rejected 401 and login rejected 403 -> activate restores!
         mockMvc.perform(post("/api/v1/admin/users/" + customer.getId() + "/suspend")
@@ -321,7 +342,11 @@ class AdminOperationsIntegrationTest {
         MvcResult drvList = mockMvc.perform(get("/api/v1/admin/drivers")
                         .header("Authorization", "Bearer " + admin1Token))
                 .andExpect(status().isOk()).andReturn();
-        assertThat(drvList.getResponse().getContentAsString()).doesNotContain("adm-d1@test.com", "5000000021");
+        assertThat(drvList.getResponse().getContentAsString()).doesNotContain("adm-d1@test.com", "5000000021", "passwordHash", "\"phone\"");
+        mockMvc.perform(get("/api/v1/admin/drivers?size=101").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/drivers?sort=licenseNumber").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
 
         // Make d1 ONLINE at restaurant, d2 OFFLINE initially
         var d1Ent = deliveryPartnerRepository.findById(dp1.id()).orElseThrow();
@@ -395,14 +420,29 @@ class AdminOperationsIntegrationTest {
         MvcResult ordList = mockMvc.perform(get("/api/v1/admin/orders")
                         .header("Authorization", "Bearer " + admin1Token))
                 .andExpect(status().isOk()).andReturn();
-        assertThat(ordList.getResponse().getContentAsString()).doesNotContain("adm-cust@test.com", "5000000003");
+        assertThat(ordList.getResponse().getContentAsString()).doesNotContain("adm-cust@test.com", "5000000003", "passwordHash", "\"phone\"");
+        mockMvc.perform(get("/api/v1/admin/orders?size=101").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/orders?sort=pspPaymentId").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/audit-logs?size=101").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/admin/audit-logs?sort=reason").header("Authorization", "Bearer " + admin1Token))
+                .andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/v1/admin/orders/" + UUID.randomUUID())
                         .header("Authorization", "Bearer " + admin1Token))
                 .andExpect(status().isNotFound());
 
-        // Hand-computed metrics check: add a PAID non-cancelled order (25000) & PENDING_PAYMENT order (10000)
-        saveOrder(customer.getId(), rest.getId(), menuItem.getId(), OrderStatus.PAID, 25000L, Instant.now(), "pay_2");
+        // Hand-computed metrics check: add a PAID non-cancelled order (25000), PENDING_PAYMENT (10000), and a FAILED refund (25000) that must NOT count toward refundedTotalInCents
+        Order o2 = saveOrder(customer.getId(), rest.getId(), menuItem.getId(), OrderStatus.PAID, 25000L, Instant.now(), "pay_2");
         saveOrder(customer.getId(), rest.getId(), menuItem.getId(), OrderStatus.PENDING_PAYMENT, 10000L, null, null);
+        Refund failedRefund = new Refund();
+        failedRefund.setOrderId(o2.getId());
+        failedRefund.setAmountInCents(25000L);
+        failedRefund.setStatus(RefundStatus.FAILED);
+        failedRefund.setReason("Simulated failure");
+        failedRefund.setAttempts(1);
+        refundRepository.save(failedRefund);
 
         mockMvc.perform(get("/api/v1/admin/metrics")
                         .header("Authorization", "Bearer " + admin1Token))
