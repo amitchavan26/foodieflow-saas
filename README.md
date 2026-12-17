@@ -37,8 +37,9 @@ Key engineering characteristics:
   - **Refunded Total** (`refundedTotalInCents`): `SUM(refunds.amount_in_cents)` where `created_at` is in `[from, to]` and `status = 'PROCESSED'`.
 - **Notification Outbox & Bell Inbox** — `V13` `notification_outbox` with `AFTER_COMMIT` `REQUIRES_NEW` listener, unique `(event_id, channel, recipient_user_id)` deduplication, PII-free `IN_APP` Bell dropdown + `/notifications` inbox, `FOR UPDATE SKIP LOCKED` async `EMAIL`/`SMS` processing with exponential backoff (`30s` base, max `5` attempts) and retention purge (`30` days read/sent, `90` days in-app cap).
 
-### Planned / Pending (Phase 8)
-- **Phase 8 Scripted E2E & Merge Readiness** — Scripted PowerShell end-to-end verification (`scripts/e2e.ps1`) on fresh `fooddelivery_e2e`, final release audit, and merge readiness review.
+### Release Verification (Phase 8)
+- The scripted API E2E checks are implemented in `scripts/e2e.ps1`. Their execution was **not verified** in this consistency pass: the backend did not reach HTTP readiness because PostgreSQL authentication failed before the script ran. Browser journeys are separate from this API script.
+- Final release audit and merge readiness remain pending.
 
 ---
 
@@ -157,7 +158,7 @@ FoodDelivery/
 │   ├── src/lib/           # Typed API client, auth token helpers, format & currency utils
 │   └── src/__tests__/     # Vitest + Testing Library suites (15 files, 63 tests)
 ├── docs/                  # architecture.md, concurrency.md, database.md, system-design.md, screenshots/
-├── scripts/               # simulate-payment.ps1
+├── scripts/               # e2e.ps1, simulate-payment.ps1
 └── .github/workflows/
 ```
 
@@ -166,6 +167,8 @@ FoodDelivery/
 ## Quick Start (Windows PowerShell)
 
 > **Profile safety**: The default Spring profile seeds no test data. Activate `dev` explicitly (`$env:SPRING_PROFILES_ACTIVE = "dev"`) only for local development. Production deployments use `SPRING_PROFILES_ACTIVE=prod` with environment-variable secrets only.
+>
+> Frontend Docker builds require `NEXT_PUBLIC_API_URL` as a build argument; set it to the API base URL for the image's deployment environment.
 
 1. **Start PostgreSQL + PostGIS (`foodieflow-db`) and create isolated databases**:
    ```powershell
@@ -187,14 +190,14 @@ FoodDelivery/
 3. **Run backend tests against `fooddelivery_test`** (`backend/build.gradle.kts` isolates `SPRING_DATASOURCE_URL` to `fooddelivery_test` and sets `APP_SCHEDULING_ENABLED=false` + fake test secrets):
    ```powershell
    Set-Location backend
-   ./gradlew clean test
+   .\gradlew.bat clean test
    ```
 
 4. **Run frontend checks & start both apps**:
    ```powershell
    # Terminal 1: Backend API on :8081
    Set-Location backend
-   ./gradlew bootRun
+   .\gradlew.bat bootRun
    ```
    ```powershell
    # Terminal 2: Frontend checks & dev server on :3000
@@ -210,20 +213,22 @@ FoodDelivery/
 
 5. **Simulate a local Razorpay payment webhook**:
    ```powershell
-   ./scripts/simulate-payment.ps1 -OrderId <order-uuid> -RazorpayOrderId <order_rzp_id> -AmountInCents <total-paise>
+   .\scripts\simulate-payment.ps1 -OrderId <order-uuid> -RazorpayOrderId <order_rzp_id> -AmountInCents <total-paise>
    ```
 
 ---
 
-## Test Strategy & Verified Counts
+## Test Strategy & Previously Recorded Results
 
-| Suite | Scope | Verified Result |
+The results below were recorded during earlier validation; they were not re-run in this consistency pass unless stated explicitly.
+
+| Suite | Scope | Previously Recorded Result |
 |---|---|---|
-| **Backend JUnit Suite (`./gradlew clean test`)** | **21 classes** on PostgreSQL 15 + PostGIS 3.3 (`fooddelivery_test`): ArchUnit boundaries, order state machine & service unit tests, payment HMAC/webhook/refunds, search & verify-payment, lifecycle, PostGIS dispatch concurrency, admin operations & security reflection, notification outbox & concurrency | **93 tests (21 classes), 0 failed, 0 errors** |
+| **Backend JUnit Suite (`.\gradlew.bat clean test`)** | **21 classes** on PostgreSQL 15 + PostGIS 3.3 (`fooddelivery_test`): ArchUnit boundaries, order state machine & service unit tests, payment HMAC/webhook/refunds, search & verify-payment, lifecycle, PostGIS dispatch concurrency, admin operations & security reflection, notification outbox & concurrency | Previously recorded: **93 tests (21 classes), 0 failed, 0 errors**; not re-run in this pass |
 | **Frontend Lint & Types** | ESLint (`eslint-config-next`) + `npx tsc --noEmit` | **Passed** (`0` lint errors/warnings, `0` TS errors) |
 | **Frontend Unit & Component (`vitest`)** | Hydration safety (`hydrateRoot`), WCAG CSS token contrast, heading order & label coverage on every page, cart/checkout, customer order tracking, owner board & menu/hours, driver GPS throttle & states, partner onboarding, admin tabs/dialogs/cards | **15 files, 63 tests passed (`npm test`)** |
 | **Frontend Production Build & Audit** | `next build` + `npm audit --omit=dev` | **Passed** (16 routes built, `0` production vulnerabilities) |
-| **Live E2E & Browser Verification (`fooddelivery_e2e`)** | Full order-to-delivery notification flow + webhook replay idempotency + masked email log (`LoggingEmailSender`), multi-viewport (`360px`/`768px`/`1280px`) partner/owner/driver/admin journeys, `PerformanceObserver` `"layout-shift"` CLS on hard reload (customer & owner, `360px`/`1280px`) | **Passed** (`0` console errors, `0` Next stderr bytes, `CLS <= 0.0009`) |
+| **Live API E2E (`scripts/e2e.ps1`, `fooddelivery_e2e`)** | The script covers order/payment/delivery, webhook replay, and negative authentication/tenancy checks. Browser journeys are not part of this script. | **Not verified** in this pass: backend failed readiness before the script executed |
 
 ---
 
@@ -232,7 +237,7 @@ FoodDelivery/
 1. **Webhook signature verification & idempotency**: Early webhook handling risked accepting forged or replayed payloads; hardened `PaymentWebhookController` + `RazorpayPaymentGateway` to compute constant-time HMAC-SHA256 against `X-Razorpay-Signature`, persist `webhook_event_logs` for event deduplication, validate paid amount & `INR` currency, and trigger refunds when valid payments arrive for already-cancelled orders.
 2. **Unpaid-order lifecycle bypass**: Prevented owners from accepting or preparing `PENDING_PAYMENT` orders by locking transitions inside `OrderStateMachine` (`PAID -> ACCEPTED -> PREPARING -> READY`) with conditional `UPDATE ... WHERE status = :expected` queries and filtering unpaid orders out of owner endpoints.
 3. **Flyway migration drift vs JPA entities**: Validated entity column types, check constraints, and indexes against Flyway `V1` and `V3`–`V13` under `spring.jpa.hibernate.ddl-auto=validate` (`V7__align_schema_with_entities.sql` and subsequent migrations), ensuring startup fails immediately on any schema mismatch.
-4. **Tests wiping the local dev database**: Configured Gradle's `test` task in `backend/build.gradle.kts` to bind `SPRING_DATASOURCE_URL` explicitly to `jdbc:postgresql://localhost:5432/fooddelivery_test` with isolated test-only credentials so running `./gradlew test` never touches the `fooddelivery` development database.
+4. **Tests wiping the local dev database**: Configured Gradle's `test` task in `backend/build.gradle.kts` to bind `SPRING_DATASOURCE_URL` explicitly to `jdbc:postgresql://localhost:5432/fooddelivery_test` with isolated test-only credentials so running `.\gradlew.bat test` never touches the `fooddelivery` development database.
 5. **Driver dispatch race & cross-module lock deadlock**: Fixed concurrent driver double-assignment across simultaneous `OrderReadyEvent` and driver availability/location updates using PostGIS `ST_DWithin` + `FOR UPDATE SKIP LOCKED`, enforcing deterministic lock ordering ([docs/concurrency.md](docs/concurrency.md)) verified by 20-thread concurrency tests (`DispatchAndConcurrencyIntegrationTest`).
 6. **Notification retry-cap test miscount (`NotificationIntegrationTest`)**: `verify(emailSender, times(5)).send(any(), ...)` reported `"Wanted 5 times but was 6 times"`; `ArgumentCaptor` + per-run DB inspection proved it was a test isolation bug rather than an off-by-one production retry cap — Scenario 1's `markPaid` had enqueued an `ORDER_PAID` `EMAIL` row that remained `PENDING` in `notification_outbox` without resetting `emailSender` before Scenario 4, adding 1 extra call on run 1 while `RETRY_CAP_1` stopped cleanly at 5 attempts.
 
@@ -258,5 +263,5 @@ FoodDelivery/
 
 ## Roadmap
 
-1. **Phase 8 (Next)**: Execute scripted PowerShell end-to-end journeys (`scripts/e2e.ps1`) on fresh `fooddelivery_e2e`, complete final release audit, and merge to `main`.
+1. **Phase 8 (in progress)**: Run the existing PowerShell API E2E script (`scripts/e2e.ps1`) against a fresh `fooddelivery_e2e`, complete the final release audit, and assess merge readiness. The consistency-pass attempt did not reach script execution.
 2. **Post-MVP Hardening**: Same-transaction `notification_outbox` persistence, pluggable SMTP/SES + Twilio providers, pending-payment checkout resumption, automated driver assignment timeout/re-dispatch, and opening-hour checkout enforcement.
