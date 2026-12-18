@@ -3,7 +3,7 @@
 This file is **project memory**. Agents must read it before writing code.  
 Human source of truth for product/architecture: `docs/system-design.md`, `docs/architecture.md`, `docs/decisions/`.
 
-**Current layer:** Layer 3 (Databases & Storage) complete. Next: Layer 4 (API contracts). Layers 1–2 are accepted.
+**Implementation status:** Layers 1–2 are documented and accepted; layers 3–7 have implementation in this repository, while later layers are partial or not verified as summarized below. The layer sequence is a planning constraint for future changes, not an inventory claiming that later-layer code is absent.
 
 ---
 
@@ -20,13 +20,13 @@ V1: **one city**, **web-first** (Next.js), **pay-then-confirm**, **no COD**, dri
 | Layer | Choice |
 | --- | --- |
 | Product name | FoodieFlow |
-| Frontend | Next.js 14+ (App Router) + TypeScript + Tailwind CSS |
+| Frontend | Next.js 16.x (App Router) + TypeScript + Tailwind CSS |
 | Backend | Java 21 + Spring Boot 3.x REST API |
 | Build | Gradle (Kotlin DSL), module `backend/` |
 | Persistence | PostgreSQL + Spring Data JPA / Hibernate |
 | Migrations | **Flyway only** — never edit schema by hand, never `ddl-auto=update` |
-| Auth (later layer) | Spring Security + JWT |
-| Jobs | Spring `@Async` / Redis (later) |
+| Auth | Spring Security + JWT (implemented) |
+| Jobs | Spring `@Async` and `@Scheduled`; Redis is not currently used |
 | Java root package | `com.fooddelivery` |
 | Artifact | `food-delivery-api` (one deployable) |
 
@@ -36,12 +36,12 @@ V1: **one city**, **web-first** (Next.js), **pay-then-confirm**, **no COD**, dri
 
 ## Architecture decisions (locked)
 
-1. **Modular monolith** — six modules: `user`, `restaurant`, `order`, `payment`, `delivery`, `notification` + `common`. One JVM, one PostgreSQL, optional Redis.
+1. **Modular monolith** — seven feature packages in the current code: `user`, `restaurant`, `order`, `payment`, `delivery`, `notification`, and `admin`, plus `common`. One JVM and one PostgreSQL; Redis is a future option, not a current dependency.
 2. **Package-by-feature** — `com.fooddelivery.<module>.{api,application,domain,infrastructure}`. Not package-by-layer at the top level.
 3. **Inter-module communication** — Spring `ApplicationEventPublisher` + `@TransactionalEventListener(AFTER_COMMIT)` for domain events (`OrderPlacedEvent`, …). Narrow **query ports** for in-request reads. No Kafka/Rabbit as the V1 backbone. No JPA entity sharing across modules (FK columns as UUID, not `@ManyToOne` across modules).
 4. **Tenancy** — restaurant is the tenant. Column name **`restaurant_id`**. Customers, drivers, admins are **platform** rows (no `restaurant_id`). See ADR 0001.
 5. **Money** — integer **minor units** (`*_in_cents BIGINT`). Never `float`/`double`/`numeric` for currency.
-6. **IDs / audit** — every table: `id UUID`, `created_at`, `updated_at`. Soft delete (`deleted_at`) on `restaurants` and `menu_items` only (V1).
+6. **IDs / audit** — every table: `id UUID`, `created_at`, `updated_at`. Soft delete (`deleted_at`) exists on `users`, `restaurants`, and `menu_items` (V1). Note that `ModularMonolithArchitectureTest` currently enforces module isolation rules across the six core domain modules (`user`, `restaurant`, `order`, `payment`, `delivery`, `notification`) while `admin` is the seventh feature module.
 
 ADRs:
 
@@ -66,24 +66,24 @@ Execute **in order**. Do not skip ahead. Do not “helpfully” implement the ne
 | --- | --- | --- |
 | 1 | System Design | Done — `docs/system-design.md` |
 | 2 | System Architecture | Done — `docs/architecture.md` |
-| 3 | Databases & Storage | This layer — Flyway + JPA entities only |
-| 4 | API contracts | Not started |
-| 5 | AuthN / AuthZ | Not started |
-| 6 | Domain logic / application services | Not started |
-| 7 | Frontend (Next.js) | Not started |
-| 8 | External integrations (PSP, maps, SMS) | Not started |
-| 9 | Background jobs & outbox | Not started |
-| 10 | Caching & real-time tracking | Not started |
-| 11 | Observability | Not started |
-| 12 | Automated tests (ArchUnit, tenancy, integration) | Not started |
-| 13 | Security hardening (rate limits, secrets, webhook verify) | Not started |
-| 14 | CI/CD & deploy | Not started |
-| 15 | Launch / runbooks / NFR proof (p95 &lt; 2s, 99.9%) | Not started |
+| 3 | Databases & Storage | Done — Flyway + JPA entities |
+| 4 | API contracts | Implemented REST controllers and DTOs; no OpenAPI specification |
+| 5 | AuthN / AuthZ | Implemented JWT authentication and role rules |
+| 6 | Domain logic / application services | Implemented |
+| 7 | Frontend (Next.js) | Implemented |
+| 8 | External integrations (PSP, maps, SMS) | Partial: Razorpay; no maps integration; email/SMS are logging-only |
+| 9 | Background jobs & outbox | Partial: scheduled/async work and notification outbox; no transactional outbox |
+| 10 | Caching & real-time tracking | Partial: SSE/polling and persisted driver location; no Redis/cache |
+| 11 | Observability | Partial: admin metrics/audit endpoints; no health/Actuator routes |
+| 12 | Automated tests (ArchUnit, tenancy, integration) | JUnit/Vitest/ArchUnit suites exist; scripted API E2E (`scripts/e2e.ps1`) passed two runs on fresh `fooddelivery_e2e` |
+| 13 | Security hardening (rate limits, secrets, webhook verify) | Partial: rate limits and webhook signature verification exist |
+| 14 | CI/CD & deploy | CI workflows and Dockerfiles exist; deployment automation is not present |
+| 15 | Launch / runbooks / NFR proof (p95 &lt; 2s, 99.9%) | Not verified |
 
 **Playbook laws**
 
 - **Plan first, code second.** If docs and ADRs contradict a prompt, stop and ask.
-- **One layer’s artifacts only.** Layer 3 = schema + entities + migrations. No services, controllers, or DTO APIs until those layers.
+- **One layer’s artifacts only for future work.** Layer 3 is schema + entities + migrations; services, controllers, and DTO APIs already exist from later implementation work.
 - **Small, verifiable diffs.** New code belongs in an existing module (or a named new module + doc update). Never a `util` / `services` dumping ground.
 - **Flyway is the schema source of truth.** `V{n}__{name}.sql`. `spring.jpa.hibernate.ddl-auto=validate`.
 - **Every tenant query filters `restaurant_id`.** Admin is the only cross-tenant actor and must be explicit.
@@ -100,11 +100,12 @@ Execute **in order**. Do not skip ahead. Do not “helpfully” implement the ne
 | --- | --- |
 | Shared ID/audit | `com.fooddelivery.common.persistence` |
 | Customers | `com.fooddelivery.user` |
-| Admins | `com.fooddelivery.user` (platform; not a tenant) |
+| Admin identities | `com.fooddelivery.user` (platform; not a tenant) |
+| Admin operations | `com.fooddelivery.admin` |
 | Restaurants, menus | `com.fooddelivery.restaurant` |
-| Cart/orders | `com.fooddelivery.order` |
+| Orders | `com.fooddelivery.order` (cart state currently lives in the frontend) |
 | PSP/webhooks | `com.fooddelivery.payment` |
 | Drivers/dispatch | `com.fooddelivery.delivery` |
 | Email/SMS/push | `com.fooddelivery.notification` |
 
-Frontend (later): `frontend/src/app/(customer|restaurant|driver|admin)/`.
+Frontend: `frontend/src/app/` contains the customer, owner, driver, partner, and admin experiences.

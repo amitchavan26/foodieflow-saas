@@ -1,13 +1,13 @@
-> Target design. See README 'Current status' for what is implemented.
+> Target design. See README 'Feature Status' for what is implemented.
 
 # System Design — Food Delivery SaaS (Layer 1)
 
-**Status:** Draft for Layer 1 (System Design)  
+**Status:** V1 product target, updated against the current implementation
 **Stack (locked):** Spring Boot 3 backend, Next.js frontend  
 **Architecture style (locked):** Modular monolith  
-**Stage:** V1 foundation — no application code yet
+**Implementation note:** This is the product target, not a statement that the repository contains no code. The implemented API, roles, and limitations are summarized in [README.md](../README.md); current route-level rules are in the controllers and `SecurityConfig`.
 
-> `CLAUDE.md` in this repo is currently empty. This document is the Layer 1 source of truth until project rules are filled in. It follows the 15-Layer Playbook: lock problem, actors, flows, requirements, tenancy, and V1 cuts **before** architecture implementation.
+> This document records product scope and constraints. The current schema uses `restaurant_id`, and implementation details should not be inferred from target requirements that are explicitly marked as future work.
 
 ---
 
@@ -31,7 +31,7 @@ V1 is a **single-city, web-first marketplace** with restaurant tenancy isolation
 | Actor | Who they are | Primary job |
 | --- | --- | --- |
 | Customer | End consumer on the platform | Find food, order, pay, track |
-| Restaurant staff | Tenant users (owner / manager / kitchen) | Menu, hours, accept/reject, prep status |
+| Restaurant owner | Tenant user | Menu, storefront, accept/reject, prep status |
 | Driver | Platform delivery partner | Accept assignment, pickup, deliver |
 | Admin | Platform operator | Onboard tenants, config, disputes, ops |
 
@@ -43,19 +43,19 @@ Supporting (system) actors: **Payment provider**, **SMS/email/push gateway**, **
 
 ### 3.1 Customer
 
-1. **Register / login** — email or phone OTP; session JWT.
+1. **Register / login** — email/password authentication; JWT bearer token, with an HttpOnly cookie available for safe GET/SSE requests.
 2. **Set delivery location** — pin or saved address; all discovery is geo-scoped.
 3. **Discover restaurants** — nearby open restaurants, cuisine/search, ETA and fee estimates.
 4. **View menu** — categories, items, variants, availability, photos.
 5. **Cart** — quantities, item notes, restaurant lock (one restaurant per cart in V1).
 6. **Checkout** — address, tip (optional), promo (optional, V1: platform coupons only).
-7. **Pay** — authorization/capture via payment provider; order is confirmed only after payment success (or COD if enabled — see assumptions).
-8. **Track** — order states: `PLACED → RESTAURANT_ACCEPTED → PREPARING → READY → PICKED_UP → DELIVERED` (plus `CANCELLED` / `REJECTED`).
+7. **Pay** — V1 has no COD. The API creates an order in `PENDING_PAYMENT`; verified payment moves it to `PAID` before the restaurant can accept it.
+8. **Track** — implemented order states: `PENDING_PAYMENT → PAID → ACCEPTED → PREPARING → READY → OUT_FOR_DELIVERY → DELIVERED`, with `CANCELLED` exits. `PENDING_ACCEPTANCE` is a legacy, unused enum value.
 9. **History & support** — past orders, simple cancel-before-accept, rate restaurant/driver after delivery.
 
 ### 3.2 Restaurant
 
-1. **Onboard** — admin-approved tenant; owner creates staff users.
+1. **Onboard** — admin-approved restaurant-owner account. Separate restaurant staff accounts/roles are not implemented.
 2. **Configure storefront** — hours, prep time, delivery radius (platform-enforced max), pause/resume.
 3. **Manage menu** — categories, items, prices, stock flags, 86 an item.
 4. **Receive orders** — new-order alert; accept or reject with reason within SLA.
@@ -66,10 +66,9 @@ Supporting (system) actors: **Payment provider**, **SMS/email/push gateway**, **
 
 1. **Go online** in a service zone.
 2. **Receive assignment** (platform dispatch — V1: nearest available driver, not auction).
-3. **Accept / decline** (limited declines; too many → cooldown).
-4. **Navigate to restaurant** → confirm pickup.
-5. **Navigate to customer** → confirm drop-off (OTP or tap-to-complete).
-6. **Heartbeat location** while on a job (coarse interval when idle).
+3. **Navigate to restaurant** → confirm pickup; an accept/decline assignment workflow is not implemented.
+4. **Navigate to customer** → driver marks the delivery complete. Customer drop-off OTP verification is not implemented.
+5. **Share location** while online; the current driver coordinate is persisted.
 
 ### 3.4 Admin
 
@@ -84,8 +83,9 @@ Supporting (system) actors: **Payment provider**, **SMS/email/push gateway**, **
 
 ```text
 Customer checkout
-  → Payment authorized
-  → Order created (Order module)
+  → Order created as PENDING_PAYMENT
+  → Payment authorized and verified
+  → Order moves to PAID
   → Restaurant notified
   → Restaurant accepts
   → Kitchen prepares → ready
@@ -101,8 +101,8 @@ Customer checkout
 
 ### 4.1 Identity & access
 
-- Role-based access: `CUSTOMER`, `RESTAURANT_OWNER`, `RESTAURANT_STAFF`, `DRIVER`, `ADMIN`.
-- Restaurant staff always act **inside one tenant**.
+- Implemented roles: `CUSTOMER`, `RESTAURANT_OWNER`, `DRIVER`, `ADMIN`.
+- Restaurant-owner operations are scoped to restaurants owned by the authenticated user; a `RESTAURANT_STAFF` role is not implemented.
 - Admin may cross tenants; every admin action is auditable.
 
 ### 4.2 Catalog & discovery
@@ -115,25 +115,25 @@ Customer checkout
 
 - One active cart per customer; one restaurant per cart.
 - Server-side price snapshot at place-order time (menu price changes must not mutate placed orders).
-- Idempotent place-order (client `Idempotency-Key`).
+- Idempotent place-order (`Idempotency-Key`) is a target requirement and is not currently implemented.
 - Cancel: customer may cancel until restaurant accept; after that, admin/restaurant policy.
 
 ### 4.4 Payment
 
 - Integrate one PSP (see assumptions).
-- States: `PENDING → AUTHORIZED → CAPTURED | FAILED | REFUNDED`.
+- Target payment states: `PENDING → AUTHORIZED → CAPTURED | FAILED | REFUNDED`. (`PaymentStatus` exists as an unused enum in `order.domain`; current code tracks `OrderStatus` including `PENDING_PAYMENT` / `PAID` / `CANCELLED`, plus `RefundStatus` (`PENDING`, `PROCESSED`, `FAILED`) on `refunds`.)
 - Webhooks are the source of truth for PSP state; app APIs never trust client “payment success”.
 - Store PSP references only; **no raw card data**.
 
 ### 4.5 Delivery
 
-- Assignment after `READY` (or earlier if restaurant opts into “assign while preparing” — V1 default: after `READY`).
+- Assignment occurs only after the restaurant marks the order `READY`; there is no assign-while-preparing option.
 - Driver location updates for the assigned order’s tracking channel only.
 - Completion confirmation required to close the order.
 
 ### 4.6 Notifications
 
-- In-app + email or SMS for: order placed, accepted, rejected, driver assigned, nearby, delivered, refunded.
+- In-app notifications are implemented. Email and SMS currently use logging-only adapters and do not deliver externally.
 - At-least-once delivery is acceptable; templates are tenant-branded with platform footer.
 
 ---
@@ -173,11 +173,11 @@ V1 **capacity envelope** (planning numbers, not a promise of day-one load):
 | Driver location pings | 20/s sustained, 100/s peak |
 | Catalog read:write | ~100:1 |
 
-**Scale strategy (monolith, not microservices):**
+**Target scale strategy (monolith, not microservices; Redis and read replicas are not in the current runtime):**
 
-1. Stateless app instances behind a load balancer (session in JWT / Redis).
+1. Stateless app instances behind a load balancer (JWT).
 2. PostgreSQL primary + read replica for catalog/discovery.
-3. Redis: session/rate-limit, menu/restaurant cache, geo radius if needed.
+3. Optional Redis for session/rate-limit, menu/restaurant cache, or geo radius if measured and added.
 4. Vertical then horizontal scale of the **same** deployable.
 5. Split a module out **only** when a measured bottleneck or team/compliance constraint appears.
 
@@ -196,13 +196,13 @@ V1 **capacity envelope** (planning numbers, not a promise of day-one load):
 - Tenant isolation is a **security NFR**, not a feature (see §6).
 - Secrets in env / secret manager, never in git.
 - PSP webhooks authenticated (signature).
-- Rate limits on login, OTP, place-order, location ping.
+- Rate limits in `RateLimitFilter` apply to `/api/v1/auth/login`, `/api/v1/auth/register`, `/api/v1/auth/logout`, `/api/v1/restaurants/*/orders`, and `/api/v1/orders/*/verify-payment`. Driver location pings (`POST /api/v1/driver/location`) are not currently rate-limited, and OTP is not part of the current authentication flow.
 
 ### 5.6 Observability (needed to *prove* 99.9% and &lt;2s)
 
 - Structured logs with `traceId`, `tenantId`, `orderId`.
 - Golden signals: latency, traffic, errors, saturation.
-- Uptime check on `/health` and synthetic “list restaurants”.
+- A dedicated `/health` endpoint is not implemented; add a health check before relying on it for uptime monitoring.
 
 ---
 
@@ -210,18 +210,18 @@ V1 **capacity envelope** (planning numbers, not a promise of day-one load):
 
 ### 6.1 What a tenant is
 
-A **tenant = one Restaurant (legal/storefront entity)** with a stable `tenant_id` (UUID).  
+A **tenant = one Restaurant (legal/storefront entity)** with a stable `restaurant_id` (UUID).
 A restaurant group with multiple outlets is **multiple tenants** in V1 (no parent-org hierarchy).
 
-The **platform** is not a tenant; Admin operates in a **platform context** (`tenant_id = null`, `role = ADMIN`).
+The **platform** is not a tenant; Admin operates in a **platform context** (`restaurant_id = null`, `role = ADMIN`).
 
 ### 6.2 Isolation style (V1): shared database, shared schema, discriminator column
 
 | Option | V1 choice |
 | --- | --- |
 | Database | **One PostgreSQL**, shared schema |
-| Isolation | **Row-level**: every restaurant-owned row has `tenant_id NOT NULL` |
-| Enforcement | Application + persistence filters (mandatory) |
+| Isolation | **Row-level**: restaurant-owned rows use `restaurant_id` |
+| Enforcement | Explicit application ownership checks and restaurant-scoped repository queries; no global Hibernate tenant filter is configured |
 | Future escape hatch | Schema-per-tenant or DB-per-tenant for enterprise white-label — **out of V1** |
 
 **Why this model:** marketplace queries (nearby restaurants, platform GMV) are cross-tenant by nature; schema-per-tenant makes discovery and admin ops expensive. Isolation is still strict for **writes and tenant reads**.
@@ -230,20 +230,20 @@ The **platform** is not a tenant; Admin operates in a **platform context** (`ten
 
 | Class | Examples | Isolation rule |
 | --- | --- | --- |
-| **Tenant-owned** | Menu, hours, restaurant staff, restaurant payout account refs, restaurant order tickets | Always filtered by `tenant_id`. Staff JWTs carry `tenant_id`. |
-| **Marketplace-shared** | Customers, addresses, drivers, zones, platform coupons | No restaurant `tenant_id`. Restaurants **must not** query other customers except those on *their* orders. |
-| **Shared-but-sliced** | Orders, payments, deliveries | Row has `tenant_id` (fulfilling restaurant) **and** `customer_id`. Restaurant sees only `tenant_id = me`. Customer sees only `customer_id = me`. Driver sees only assigned delivery. Admin sees all. |
+| **Tenant-owned** | Menu, hours, restaurant order tickets | Scoped by `restaurant_id` and authenticated owner ID. Separate restaurant staff accounts/roles are not implemented. |
+| **Marketplace-shared** | Customers, addresses, drivers, zones, platform configuration | No restaurant `restaurant_id`. Restaurants must not query other customers except those on their orders. |
+| **Shared-but-sliced** | Orders, payments, deliveries | Orders carry `restaurant_id` and customer user ID. Owners are scoped by restaurant ownership; customers by customer user ID; drivers by assignment; Admin may access platform-wide records. |
 | **Platform-owned** | Admin users, commissions config, audit log | Admin only. |
 
 ### 6.4 Enforcement layers (defense in depth)
 
-1. **JWT / security context** — `userId`, `roles`, `tenantId` (required for restaurant roles).
-2. **API authorization** — restaurant controllers refuse missing/mismatched `tenantId`.
-3. **Persistence interceptor / Hibernate filter** — all tenant-owned entities auto-filter `tenant_id`.
-4. **Tests** — cross-tenant read/write attempts must fail (Layer 2 will mandate this in module tests).
-5. **Admin break-glass** — explicit `PlatformContext`; every query tagged in audit log.
+1. **JWT / security context** — `userId` and `roles`; restaurant ownership is checked against the authenticated user.
+2. **API authorization** — role restrictions are declared on controllers and centrally in `SecurityConfig`.
+3. **Service/repository checks** — owner and customer operations include owner/customer IDs and `restaurant_id` in lookups. A global persistence filter is not present.
+4. **Tests** — integration tests exist and the E2E script (`scripts/e2e.ps1`) includes cross-tenant checks that passed two live runs against fresh `fooddelivery_e2e`.
+5. **Admin access** — explicit `ADMIN` role allows platform-wide operations; actions are audited where implemented.
 
-**Hard rule:** a module may not load an entity by primary key alone if that entity is tenant-owned; lookup is `(id, tenant_id)` or filter-on.
+**Hard rule:** tenant-owned records must be checked against the owning `restaurant_id` and authenticated owner; do not rely on an ID-only lookup.
 
 ### 6.5 What is *not* isolated
 
@@ -276,7 +276,7 @@ Do **not** design, document as required, or implement these until a later layer 
 
 ## 8. Constraints for later layers
 
-- **No Java/Kotlin production code or build files until Layer 1–2 docs are accepted.**
+- Production backend and Next.js frontend code exist; future changes follow the modular monolith boundaries documented in `docs/architecture.md`.
 - One Spring Boot 3 deployable; Next.js talks to it over HTTPS JSON APIs.
 - Inter-module communication in-process (see `docs/architecture.md`).
 - New features land in an existing module or a *named* new module — never in a generic `util` / `services` dump.

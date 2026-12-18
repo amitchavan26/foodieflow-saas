@@ -1,13 +1,15 @@
-> Target design. See README 'Current status' for what is implemented.
+> Target design. See README 'Feature Status' for what is implemented.
 
 # System Architecture — Food Delivery SaaS (Layer 2)
 
-**Status:** Draft for Layer 2 (System Architecture)  
+**Status:** Target architecture for Layer 2 (System Architecture)
 **Depends on:** [system-design.md](./system-design.md)  
 **Style:** Modular monolith — one Spring Boot 3 process, one PostgreSQL, optional Redis  
 **Frontend:** Next.js (App Router), role-based route groups against one API
 
-> Layer 2 locks **module boundaries, folder structure, communication, and risks**. It does not contain application code, Maven/Gradle files, or entity implementations.
+> This is a target design, not an inventory of shipped components. The current implementation has seven feature packages (including `admin`), uses `restaurant_id` as its tenant key, serves local API traffic on `8081` and production-container traffic on `8080`, and does not currently include Redis, Actuator health routes, or a persisted backend cart. Redis and the health routes below are proposals, not deployed behavior. See [README.md](../README.md) for implemented features and known limitations.
+
+> Layer 2 defines **module boundaries, folder structure, communication, and risks**. Examples below that are not in the implementation are target-state guidance.
 
 ---
 
@@ -16,7 +18,7 @@
 Ship V1 as a **modular monolith**:
 
 - **One artifact** (`food-delivery-api`) so we can hit 99.9% uptime and &lt;2s p95 without distributed-system tax.
-- **Six business modules** named after the domain: User, Restaurant, Order, Payment, Delivery, Notification.
+- **Seven feature modules** in the current code: User, Restaurant, Order, Payment, Delivery, Notification, and Admin.
 - **Package-by-feature**, not package-by-layer at the top level.
 - **Dependencies point inward to `common` and sideways only through published APIs / events** — never into another module’s `infrastructure` or JPA entities.
 
@@ -45,13 +47,14 @@ flowchart TB
     P["Payment module"]
     D["Delivery module"]
     N["Notification module"]
+    A["Admin module"]
 
     BUS["Spring ApplicationEventPublisher<br/>in-process domain events"]
   end
 
   subgraph data [Data plane]
-    PG[("PostgreSQL<br/>shared schema + tenant_id")]
-    RD[("Redis<br/>cache, rate-limit, tracking pub/sub")]
+    PG[("PostgreSQL<br/>shared schema + restaurant_id")]
+    RD[("Redis<br/>proposed; not currently used")]
   end
 
   subgraph ext [External adapters]
@@ -67,6 +70,7 @@ flowchart TB
   API --> P
   API --> D
   API --> N
+  API --> A
 
   O -.->|"sync port: CatalogQuery, UserQuery"| R
   O -.->|"sync port: UserQuery"| U
@@ -90,6 +94,7 @@ flowchart TB
   P --> PG
   D --> PG
   N --> PG
+  A --> PG
 
   R --> RD
   D --> RD
@@ -113,23 +118,24 @@ flowchart TB
 
 | Module | Owns (write) | Must not |
 | --- | --- | --- |
-| **User** | Customer, staff, driver, admin identities; credentials; roles; addresses (customer); driver profile | Menu, orders, charges |
+| **User** | Customer, restaurant-owner, driver, and admin identities; credentials; roles | Menu, orders, charges |
 | **Restaurant** | Tenant, storefront, hours, menu, availability, pause | Payment capture, driver assignment |
-| **Order** | Cart, order aggregate, line snapshots, order state machine | PSP API calls; driver GPS |
+| **Order** | Order aggregate, line snapshots, order state machine | PSP API calls; driver GPS |
 | **Payment** | Payment intents, webhook inbox, refund records | Order line edits |
 | **Delivery** | Assignment, delivery state, location pings, tracking sessions | Menu; charging customers |
 | **Notification** | Templates, outbox of messages, provider send | Business decisions (no “cancel order” from here) |
+| **Admin** | Platform operations, metrics, audit logs | Tenant-owned business writes except explicit admin operations |
 | **common** | Auth filters, tenant context, error model, event base types, clock, IDs | Business workflows |
 
 **Ownership rule:** if two modules need the same write, the row’s classification in Layer 1 decides. Orders are written only by Order (Delivery/Payment emit events; Order listens and mutates *order* state).
 
 ---
 
-## 4. Exact Java package-by-feature structure
+## 4. Target Java package-by-feature structure
 
 Root package: `com.fooddelivery`.
 
-Each feature module repeats the same **internal** layers (`api` → `application` → `domain` ← `infrastructure`). Other modules may depend only on `*.api` query/command ports and `*.domain.event` types that are explicitly exported (prefer events in `common.event` or a thin `*.api.event` package — see §5).
+The structure below is illustrative rather than an exact file listing. The current tree includes a separate `admin` package; the cart is held in the frontend and has no persisted backend cart API. Redis adapters and several example types below are future-state proposals. Other modules may depend only on `*.api` query/command ports and explicitly exported event types.
 
 ```text
 backend/src/main/java/com/fooddelivery/
@@ -190,16 +196,13 @@ backend/src/main/java/com/fooddelivery/
 │
 ├── order/
 │   ├── api/
-│   │   ├── CartController.java
 │   │   ├── OrderController.java
 │   │   ├── dto/
 │   │   └── query/                       # OrderQueryPort
 │   ├── application/
-│   │   ├── CartService.java
 │   │   ├── PlaceOrderService.java
 │   │   └── OrderStateService.java       # listens to payment/delivery events
 │   ├── domain/
-│   │   ├── Cart.java
 │   │   ├── Order.java
 │   │   ├── OrderLine.java
 │   │   ├── OrderStatus.java
@@ -211,7 +214,6 @@ backend/src/main/java/com/fooddelivery/
 │   │       └── OrderReadyEvent.java
 │   └── infrastructure/
 │       ├── OrderRepository.java
-│       └── CartRepository.java
 │
 ├── payment/
 │   ├── api/
@@ -256,7 +258,7 @@ backend/src/main/java/com/fooddelivery/
 │       ├── location/                    # Redis geo / pub-sub
 │       └── maps/
 │
-└── notification/
+├── notification/
     ├── api/                             # admin template hooks only; no public “send”
     ├── application/
     │   └── NotificationListeners.java   # @EventListener / @TransactionalEventListener
@@ -267,10 +269,12 @@ backend/src/main/java/com/fooddelivery/
         ├── OutboxRepository.java
         └── gateway/                     # email/SMS/push adapters
 
+└── admin/                               # platform operations and audit APIs
+
 backend/src/main/resources/
 ├── application.yaml
-├── db/migration/                        # Flyway, later layer
-└── messages.properties
+├── application-prod.yaml
+└── db/migration/                        # Flyway V1, V3–V13
 
 backend/src/test/java/com/fooddelivery/
 ├── architecture/                        # ArchUnit: package dependency rules
@@ -278,7 +282,7 @@ backend/src/test/java/com/fooddelivery/
 └── <module>/                            # module tests mirror production packages
 ```
 
-Frontend (not Java, shown for boundary clarity only):
+Frontend (target layout below; actual App Router routes in `frontend/src/app/` are flat paths `/`, `/login`, `/register`, `/restaurants/[id]`, `/orders/[id]/track`, `/profile/orders`, `/notifications`, `/owner`, `/owner/orders`, `/driver`, `/partner/restaurant`, `/partner/driver`, `/admin`, and `/api/orders/[id]/track`):
 
 ```text
 frontend/
@@ -305,14 +309,14 @@ frontend/
 
 Use **Spring `ApplicationEventPublisher`** + **`@TransactionalEventListener(phase = AFTER_COMMIT)`** for side effects that must not run if the originating transaction rolls back.
 
-**Canonical events (V1)**
+**Target canonical events (V1 target vs current code)**: current implementation publishes `OrderPlacedEvent` (`order.domain`) plus events in `common.event` (`OrderPaidEvent`, `OrderAcceptedEvent`, `OrderRejectedEvent`, `OrderPreparingEvent`, `OrderReadyEvent`, `OrderCancelledEvent`, `OrderPickedUpEvent`, `OrderDeliveredEvent`, `OrderDriverReleasedEvent`, `DriverAssignedEvent`, `DriverApprovedEvent`, `DriverSuspendedEvent`, `RestaurantApprovedEvent`, `RestaurantRejectedEvent`, `RestaurantSuspendedEvent`, `UserSuspendedEvent`, `RefundRequestedEvent`, `RefundProcessedEvent`, `RefundFailedEvent`). The `Payment*` event types in the target table below are not implemented separately (`PaymentStatus` is unused; `Order` uses `OrderStatus` + `paidAt`/`pspOrderId`/`pspPaymentId`).
 
 | Event | Publisher | Subscribers |
 | --- | --- | --- |
-| `OrderPlacedEvent` | Order | Payment (ensure intent linked), Notification, Restaurant (ticket), Delivery (optional pre-position) |
-| `PaymentAuthorizedEvent` | Payment | Order (confirm `PLACED`/`PAID`), Notification |
+| `OrderPlacedEvent` | Order | Payment, Notification, Restaurant (ticket) |
+| `PaymentAuthorizedEvent` | Payment | Order (`PENDING_PAYMENT` → `PAID`), Notification |
 | `PaymentFailedEvent` | Payment | Order (fail/cancel), Notification |
-| `OrderAcceptedEvent` | Order | Notification, Delivery (if assign-early) |
+| `OrderAcceptedEvent` | Order | Notification |
 | `OrderRejectedEvent` / `OrderCancelledEvent` | Order | Payment (void/refund), Notification, Delivery (release) |
 | `OrderReadyEvent` | Order | Delivery (dispatch), Notification |
 | `DriverAssignedEvent` | Delivery | Order (status), Notification |
@@ -322,14 +326,14 @@ Use **Spring `ApplicationEventPublisher`** + **`@TransactionalEventListener(phas
 
 **Event payload rules**
 
-- Include: `eventId`, `occurredAt`, `tenantId`, aggregate ids (`orderId`, …), **not** large graphs.
+- Include: `eventId`, `occurredAt`, `restaurantId` where applicable, aggregate ids (`orderId`, …), **not** large graphs.
 - Subscribers load what they need via their own repositories or query ports.
 - Listeners are **idempotent** on `eventId` / aggregate version.
 - Never wrap listener work in the publisher’s transaction (AFTER_COMMIT).
 
 ### 5.2 Sync query ports (allowed, narrow)
 
-Use method calls on ports when the caller is in the **same request** and needs a consistent snapshot:
+Use method calls on ports when the caller is in the **same request** and needs a consistent snapshot (in current code these interfaces live in `*.application`, e.g., `MenuCatalogQuery`, `UserAccountPort`, `OrderDeliveryPort`, `RestaurantOwnershipQuery`, `OrderPaymentService`, `RefundPort`):
 
 - `PlaceOrderService` → `CatalogQueryPort.getSellableMenuSnapshot(tenantId, itemIds)`  
 - `PlaceOrderService` → `UserQueryPort.getActiveAddress(customerId)`  
@@ -352,7 +356,7 @@ Payment **webhooks** already use an **inbox table** (at-least-once, deduped by P
 ### 5.4 Frontend communication
 
 - Next.js → REST/JSON on `/api/v1/...` (exact OpenAPI is a later layer).
-- Tracking: SSE or short-lived websocket **to the monolith**; Delivery module publishes location to Redis pub/sub; API fan-out stays inside Delivery.
+- Tracking currently uses SSE plus polling and persisted latest driver coordinates. Redis-based location fan-out is a future option, not current behavior.
 - No Next.js talking to PostgreSQL.
 
 ---
@@ -365,11 +369,11 @@ Browser (Next.js)
         → n × stateless Spring Boot instances
             → PostgreSQL primary (writes)
             → PostgreSQL replica (discovery/menu reads, when enabled)
-            → Redis (cache, rate limit, driver geo, tracking fan-out)
+            → optional Redis (future cache / tracking fan-out; not currently deployed)
         → PSP / SMS / Maps (egress)
 ```
 
-Health: `/health/live` (process), `/health/ready` (DB + Redis). Ready fail → instance out of LB, supporting 99.9% with rolling deploys.
+Proposed health checks: `/health/live` and `/health/ready`. These routes are not currently implemented; the application does not include Spring Boot Actuator.
 
 ---
 
@@ -377,7 +381,7 @@ Health: `/health/live` (process), `/health/ready` (DB + Redis). Ready fail → i
 
 ### Risk 1 — Modular monolith decays into a “big ball of mud”
 
-**Why it is risky:** six modules in one JVM make illegal imports *easy*. Once Order reaches into Restaurant JPA mappings, tenancy filters and future extraction both die. Vibe-coded features tend to dump logic in `common` or a `util` service.
+**Why it is risky:** multiple feature modules in one JVM make illegal imports *easy*. Once Order reaches into Restaurant JPA mappings, tenant isolation and future extraction both become harder. Vibe-coded features tend to dump logic in `common` or a `util` service.
 
 **Mitigation**
 
@@ -393,12 +397,12 @@ Health: `/health/live` (process), `/health/ready` (DB + Redis). Ready fail → i
 
 **Mitigation**
 
-- **Idempotency-Key** on place-order and on create-payment-intent.
+- **Idempotency-Key** on place-order and on create-payment-intent is a target requirement; it is not currently implemented.
 - State machine: order `PENDING_PAYMENT` until `PaymentAuthorizedEvent`.
-- PSP **webhook inbox** (dedupe, persist raw payload, then emit events).
-- `AFTER_COMMIT` listeners + **outbox** before we rely on in-memory events for money side effects.
-- Refunds are Payment-owned; Order only reflects `REFUNDED`.
-- Reconciliation job: `PENDING_PAYMENT` older than T minutes vs PSP.
+- PSP webhook events are deduplicated in `webhook_event_logs`; a generalized persistent webhook inbox is not implemented.
+- A transactional outbox is a future reliability improvement; the current notification listener is best-effort after commit.
+- Refunds are Payment-owned; `Refund` records track `PENDING` / `PROCESSED` / `FAILED` (`OrderStatus` currently transitions cancelled orders to `CANCELLED`, with no separate `REFUNDED` order status).
+- Target reconciliation job: `PENDING_PAYMENT` older than T minutes vs PSP (not currently implemented).
 
 ### Risk 3 — Real-time tracking and peak-dinner reads inside one process
 
@@ -406,9 +410,9 @@ Health: `/health/live` (process), `/health/ready` (DB + Redis). Ready fail → i
 
 **Mitigation**
 
-- Location ingest is **write-light**: Redis GEO + pub/sub; PostgreSQL stores waypoints sparsely, not every ping.
+- The target is write-light location ingest; the current implementation persists the latest driver coordinate in PostgreSQL and does not use Redis GEO/pub-sub.
 - Separate Tomcat/WebFlux thread budget later if needed; V1: timeout + reject location pings with 429 rather than block checkout.
-- Cache restaurant discovery and menus in Redis (TTL ≤ 60s; tenant pause publishes eviction event).
+- Redis caching is not currently implemented; add it only after measuring the need and defining invalidation.
 - Horizontal scale **stateless** instances first; pin sticky sessions never.
 - Circuit-break Maps/PSP/SMS; checkout must not call Maps synchronously more than once (precompute zone).
 - Explicit **extract trigger:** if Delivery CPU or Redis pub/sub saturates instances while Order p95 is still healthy, extract Delivery+tracking first — event names stay the same.
@@ -419,10 +423,10 @@ Health: `/health/live` (process), `/health/ready` (DB + Redis). Ready fail → i
 
 | NFR | Architectural response |
 | --- | --- |
-| p95 &lt; 2s | Cache catalog; thin checkout path; no sync notification I/O; DB indexes on `tenant_id` + geo |
+| p95 &lt; 2s | Target: cache catalog; thin checkout path; no sync notification I/O; DB indexes on `restaurant_id` + geo |
 | 99.9% uptime | Stateless multiply; ready checks; degraded notify/dispatch; rolling deploys |
-| High traffic | Redis + replica reads; idempotent writes; scale instances before splitting services |
-| Tenant isolation | `TenantContext` + Hibernate filter + Arch/tenancy tests |
+| High traffic | Target: optional Redis/replica reads; idempotent writes; scale instances before splitting services |
+| Tenant isolation | Current owner services check restaurant ownership and scope repository lookups by `restaurant_id`; no global Hibernate tenant filter is configured |
 
 ---
 
@@ -436,9 +440,9 @@ Health: `/health/live` (process), `/health/ready` (DB + Redis). Ready fail → i
 
 ---
 
-## 10. Handoff to Layer 3+
+## 10. Handoff & Evolution Rules
 
-Next layers may add: API contracts, physical ERD, threat model, CI, and then code in the packages above. Until then:
+Layer 3+ artifacts (API contracts, Flyway schema, tests, CI, and Java/Next.js modules) are now implemented. For subsequent changes:
 
-- Do not create Spring starters, `pom.xml` / `build.gradle`, or Java types.
-- Do not add a seventh module without updating both Layer 1 and this file.
+- Keep modular monolith boundaries intact (`ModularMonolithArchitectureTest`); do not import another feature module's `domain` or `infrastructure` directly.
+- Do not add another module without updating both Layer 1 and this file (and `ModularMonolithArchitectureTest`).
