@@ -1,4 +1,4 @@
-> Target design. See README 'Current status' for what is implemented.
+> Target design. See README 'Feature Status' for what is implemented.
 
 # System Design — Food Delivery SaaS (Layer 1)
 
@@ -121,7 +121,7 @@ Customer checkout
 ### 4.4 Payment
 
 - Integrate one PSP (see assumptions).
-- States: `PENDING → AUTHORIZED → CAPTURED | FAILED | REFUNDED`.
+- Target payment states: `PENDING → AUTHORIZED → CAPTURED | FAILED | REFUNDED`. (`PaymentStatus` exists as an unused enum in `order.domain`; current code tracks `OrderStatus` including `PENDING_PAYMENT` / `PAID` / `CANCELLED`, plus `RefundStatus` (`PENDING`, `PROCESSED`, `FAILED`) on `refunds`.)
 - Webhooks are the source of truth for PSP state; app APIs never trust client “payment success”.
 - Store PSP references only; **no raw card data**.
 
@@ -196,7 +196,7 @@ V1 **capacity envelope** (planning numbers, not a promise of day-one load):
 - Tenant isolation is a **security NFR**, not a feature (see §6).
 - Secrets in env / secret manager, never in git.
 - PSP webhooks authenticated (signature).
-- Rate limits on login, place-order, and location ping. OTP is not part of the current authentication flow.
+- Rate limits in `RateLimitFilter` apply to `/api/v1/auth/login`, `/api/v1/auth/register`, `/api/v1/auth/logout`, `/api/v1/restaurants/*/orders`, and `/api/v1/orders/*/verify-payment`. Driver location pings (`POST /api/v1/driver/location`) are not currently rate-limited, and OTP is not part of the current authentication flow.
 
 ### 5.6 Observability (needed to *prove* 99.9% and &lt;2s)
 
@@ -240,7 +240,7 @@ The **platform** is not a tenant; Admin operates in a **platform context** (`res
 1. **JWT / security context** — `userId` and `roles`; restaurant ownership is checked against the authenticated user.
 2. **API authorization** — role restrictions are declared on controllers and centrally in `SecurityConfig`.
 3. **Service/repository checks** — owner and customer operations include owner/customer IDs and `restaurant_id` in lookups. A global persistence filter is not present.
-4. **Tests** — integration tests exist and the E2E script contains cross-tenant checks; its live execution was not verified in this consistency pass.
+4. **Tests** — integration tests exist and the E2E script (`scripts/e2e.ps1`) includes cross-tenant checks that passed two live runs against fresh `fooddelivery_e2e`.
 5. **Admin access** — explicit `ADMIN` role allows platform-wide operations; actions are audited where implemented.
 
 **Hard rule:** tenant-owned records must be checked against the owning `restaurant_id` and authenticated owner; do not rely on an ID-only lookup.
@@ -276,7 +276,7 @@ Do **not** design, document as required, or implement these until a later layer 
 
 ## 8. Constraints for later layers
 
-- **No Java/Kotlin production code or build files until Layer 1–2 docs are accepted.**
+- Production backend and Next.js frontend code exist; future changes follow the modular monolith boundaries documented in `docs/architecture.md`.
 - One Spring Boot 3 deployable; Next.js talks to it over HTTPS JSON APIs.
 - Inter-module communication in-process (see `docs/architecture.md`).
 - New features land in an existing module or a *named* new module — never in a generic `util` / `services` dump.

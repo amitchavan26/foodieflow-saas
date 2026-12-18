@@ -41,7 +41,7 @@ V1: **one city**, **web-first** (Next.js), **pay-then-confirm**, **no COD**, dri
 3. **Inter-module communication** — Spring `ApplicationEventPublisher` + `@TransactionalEventListener(AFTER_COMMIT)` for domain events (`OrderPlacedEvent`, …). Narrow **query ports** for in-request reads. No Kafka/Rabbit as the V1 backbone. No JPA entity sharing across modules (FK columns as UUID, not `@ManyToOne` across modules).
 4. **Tenancy** — restaurant is the tenant. Column name **`restaurant_id`**. Customers, drivers, admins are **platform** rows (no `restaurant_id`). See ADR 0001.
 5. **Money** — integer **minor units** (`*_in_cents BIGINT`). Never `float`/`double`/`numeric` for currency.
-6. **IDs / audit** — every table: `id UUID`, `created_at`, `updated_at`. Soft delete (`deleted_at`) on `restaurants` and `menu_items` only (V1).
+6. **IDs / audit** — every table: `id UUID`, `created_at`, `updated_at`. Soft delete (`deleted_at`) exists on `users`, `restaurants`, and `menu_items` (V1). Note that `ModularMonolithArchitectureTest` currently enforces module isolation rules across the six core domain modules (`user`, `restaurant`, `order`, `payment`, `delivery`, `notification`) while `admin` is the seventh feature module.
 
 ADRs:
 
@@ -75,7 +75,7 @@ Execute **in order**. Do not skip ahead. Do not “helpfully” implement the ne
 | 9 | Background jobs & outbox | Partial: scheduled/async work and notification outbox; no transactional outbox |
 | 10 | Caching & real-time tracking | Partial: SSE/polling and persisted driver location; no Redis/cache |
 | 11 | Observability | Partial: admin metrics/audit endpoints; no health/Actuator routes |
-| 12 | Automated tests (ArchUnit, tenancy, integration) | Tests exist; live E2E execution was not verified in this pass |
+| 12 | Automated tests (ArchUnit, tenancy, integration) | JUnit/Vitest/ArchUnit suites exist; scripted API E2E (`scripts/e2e.ps1`) passed two runs on fresh `fooddelivery_e2e` |
 | 13 | Security hardening (rate limits, secrets, webhook verify) | Partial: rate limits and webhook signature verification exist |
 | 14 | CI/CD & deploy | CI workflows and Dockerfiles exist; deployment automation is not present |
 | 15 | Launch / runbooks / NFR proof (p95 &lt; 2s, 99.9%) | Not verified |

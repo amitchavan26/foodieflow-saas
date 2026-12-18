@@ -1,4 +1,4 @@
-> Target design. See README 'Current status' for what is implemented.
+> Target design. See README 'Feature Status' for what is implemented.
 
 # System Architecture — Food Delivery SaaS (Layer 2)
 
@@ -273,8 +273,8 @@ backend/src/main/java/com/fooddelivery/
 
 backend/src/main/resources/
 ├── application.yaml
-├── db/migration/                        # Flyway, later layer
-└── messages.properties
+├── application-prod.yaml
+└── db/migration/                        # Flyway V1, V3–V13
 
 backend/src/test/java/com/fooddelivery/
 ├── architecture/                        # ArchUnit: package dependency rules
@@ -282,7 +282,7 @@ backend/src/test/java/com/fooddelivery/
 └── <module>/                            # module tests mirror production packages
 ```
 
-Frontend (not Java, shown for boundary clarity only):
+Frontend (target layout below; actual App Router routes in `frontend/src/app/` are flat paths `/`, `/login`, `/register`, `/restaurants/[id]`, `/orders/[id]/track`, `/profile/orders`, `/notifications`, `/owner`, `/owner/orders`, `/driver`, `/partner/restaurant`, `/partner/driver`, `/admin`, and `/api/orders/[id]/track`):
 
 ```text
 frontend/
@@ -309,7 +309,7 @@ frontend/
 
 Use **Spring `ApplicationEventPublisher`** + **`@TransactionalEventListener(phase = AFTER_COMMIT)`** for side effects that must not run if the originating transaction rolls back.
 
-**Canonical events (V1)**
+**Target canonical events (V1 target vs current code)**: current implementation publishes `OrderPlacedEvent` (`order.domain`) plus events in `common.event` (`OrderPaidEvent`, `OrderAcceptedEvent`, `OrderRejectedEvent`, `OrderPreparingEvent`, `OrderReadyEvent`, `OrderCancelledEvent`, `OrderPickedUpEvent`, `OrderDeliveredEvent`, `OrderDriverReleasedEvent`, `DriverAssignedEvent`, `DriverApprovedEvent`, `DriverSuspendedEvent`, `RestaurantApprovedEvent`, `RestaurantRejectedEvent`, `RestaurantSuspendedEvent`, `UserSuspendedEvent`, `RefundRequestedEvent`, `RefundProcessedEvent`, `RefundFailedEvent`). The `Payment*` event types in the target table below are not implemented separately (`PaymentStatus` is unused; `Order` uses `OrderStatus` + `paidAt`/`pspOrderId`/`pspPaymentId`).
 
 | Event | Publisher | Subscribers |
 | --- | --- | --- |
@@ -333,7 +333,7 @@ Use **Spring `ApplicationEventPublisher`** + **`@TransactionalEventListener(phas
 
 ### 5.2 Sync query ports (allowed, narrow)
 
-Use method calls on ports when the caller is in the **same request** and needs a consistent snapshot:
+Use method calls on ports when the caller is in the **same request** and needs a consistent snapshot (in current code these interfaces live in `*.application`, e.g., `MenuCatalogQuery`, `UserAccountPort`, `OrderDeliveryPort`, `RestaurantOwnershipQuery`, `OrderPaymentService`, `RefundPort`):
 
 - `PlaceOrderService` → `CatalogQueryPort.getSellableMenuSnapshot(tenantId, itemIds)`  
 - `PlaceOrderService` → `UserQueryPort.getActiveAddress(customerId)`  
@@ -401,8 +401,8 @@ Proposed health checks: `/health/live` and `/health/ready`. These routes are not
 - State machine: order `PENDING_PAYMENT` until `PaymentAuthorizedEvent`.
 - PSP webhook events are deduplicated in `webhook_event_logs`; a generalized persistent webhook inbox is not implemented.
 - A transactional outbox is a future reliability improvement; the current notification listener is best-effort after commit.
-- Refunds are Payment-owned; Order only reflects `REFUNDED`.
-- Reconciliation job: `PENDING_PAYMENT` older than T minutes vs PSP.
+- Refunds are Payment-owned; `Refund` records track `PENDING` / `PROCESSED` / `FAILED` (`OrderStatus` currently transitions cancelled orders to `CANCELLED`, with no separate `REFUNDED` order status).
+- Target reconciliation job: `PENDING_PAYMENT` older than T minutes vs PSP (not currently implemented).
 
 ### Risk 3 — Real-time tracking and peak-dinner reads inside one process
 
@@ -440,9 +440,9 @@ Proposed health checks: `/health/live` and `/health/ready`. These routes are not
 
 ---
 
-## 10. Handoff to Layer 3+
+## 10. Handoff & Evolution Rules
 
-Next layers may add: API contracts, physical ERD, threat model, CI, and then code in the packages above. Until then:
+Layer 3+ artifacts (API contracts, Flyway schema, tests, CI, and Java/Next.js modules) are now implemented. For subsequent changes:
 
-- Do not create Spring starters, `pom.xml` / `build.gradle`, or Java types.
-- Do not add a seventh module without updating both Layer 1 and this file.
+- Keep modular monolith boundaries intact (`ModularMonolithArchitectureTest`); do not import another feature module's `domain` or `infrastructure` directly.
+- Do not add another module without updating both Layer 1 and this file (and `ModularMonolithArchitectureTest`).

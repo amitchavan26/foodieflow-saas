@@ -38,7 +38,7 @@ Key engineering characteristics:
 - **Notification Outbox & Bell Inbox** — `V13` `notification_outbox` with `AFTER_COMMIT` `REQUIRES_NEW` listener, unique `(event_id, channel, recipient_user_id)` deduplication, PII-free `IN_APP` Bell dropdown + `/notifications` inbox, `FOR UPDATE SKIP LOCKED` async `EMAIL`/`SMS` processing with exponential backoff (`30s` base, max `5` attempts) and retention purge (`30` days read/sent, `90` days in-app cap).
 
 ### Release Verification (Phase 8)
-- The scripted API E2E checks are implemented in `scripts/e2e.ps1`. Their execution was **not verified** in this consistency pass: the backend did not reach HTTP readiness because PostgreSQL authentication failed before the script ran. Browser journeys are separate from this API script.
+- The scripted API E2E checks in `scripts/e2e.ps1` passed **two consecutive runs** on freshly recreated `fooddelivery_e2e` databases (`runTag=aa308ed1` and `runTag=6d1c652e`, 25/25 assertions each, exit `0`, including real Razorpay `201` order creation). Browser journeys are separate from this API script and were not re-run in this pass.
 - Final release audit and merge readiness remain pending.
 
 ---
@@ -186,6 +186,7 @@ FoodDelivery/
    $env:RAZORPAY_KEY_SECRET = "<razorpay-test-key-secret>"
    $env:RAZORPAY_WEBHOOK_SECRET = "<razorpay-webhook-secret>"
    ```
+   Local runs listen on `:8081` (`application.yaml`, optional `DB_USERNAME`/`DB_PASSWORD` defaulting to `postgres`). Production (`SPRING_PROFILES_ACTIVE=prod`, `application-prod.yaml`, and `backend/Dockerfile`) listens on `${PORT:8080}` and requires `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `CORS_ALLOWED_ORIGINS`, `JWT_SECRET`, and `RAZORPAY_*` (plus optional `APP_ADMIN_BOOTSTRAP_EMAIL` / `APP_ADMIN_BOOTSTRAP_PASSWORD`).
 
 3. **Run backend tests against `fooddelivery_test`** (`backend/build.gradle.kts` isolates `SPRING_DATASOURCE_URL` to `fooddelivery_test` and sets `APP_SCHEDULING_ENABLED=false` + fake test secrets):
    ```powershell
@@ -211,9 +212,11 @@ FoodDelivery/
    ```
    Seeded local `dev` accounts (`DevDataSeeder`; see `DevDataSeeder.java` for local credentials): `customer@test.com`, `owner@test.com`, `admin@test.com`.
 
-5. **Simulate a local Razorpay payment webhook**:
+5. **Simulate a local Razorpay payment webhook or run the scripted API E2E (from repo root)**:
    ```powershell
    .\scripts\simulate-payment.ps1 -OrderId <order-uuid> -RazorpayOrderId <order_rzp_id> -AmountInCents <total-paise>
+   # Or run the full API E2E against :8081 (requires RAZORPAY_WEBHOOK_SECRET, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD):
+   .\scripts\e2e.ps1 -BaseUrl "http://localhost:8081"
    ```
 
 ---
@@ -228,7 +231,7 @@ The results below were recorded during earlier validation; they were not re-run 
 | **Frontend Lint & Types** | ESLint (`eslint-config-next`) + `npx tsc --noEmit` | **Passed** (`0` lint errors/warnings, `0` TS errors) |
 | **Frontend Unit & Component (`vitest`)** | Hydration safety (`hydrateRoot`), WCAG CSS token contrast, heading order & label coverage on every page, cart/checkout, customer order tracking, owner board & menu/hours, driver GPS throttle & states, partner onboarding, admin tabs/dialogs/cards | **15 files, 63 tests passed (`npm test`)** |
 | **Frontend Production Build & Audit** | `next build` + `npm audit --omit=dev` | **Passed** (16 routes built, `0` production vulnerabilities) |
-| **Live API E2E (`scripts/e2e.ps1`, `fooddelivery_e2e`)** | The script covers order/payment/delivery, webhook replay, and negative authentication/tenancy checks. Browser journeys are not part of this script. | **Not verified** in this pass: backend failed readiness before the script executed |
+| **Live API E2E (`scripts/e2e.ps1`, `fooddelivery_e2e`)** | Order/payment/delivery, Razorpay order creation, webhook HMAC & replay idempotency, notifications, and negative auth/tenancy/role checks (browser journeys not part of this script) | **Passed** on 2 fresh `fooddelivery_e2e` runs (`runTag=aa308ed1` and `runTag=6d1c652e`, 25/25 PASS each) |
 
 ---
 
@@ -256,12 +259,12 @@ The results below were recorded during earlier validation; they were not re-run 
   - Stuck `READY` or `OUT_FOR_DELIVERY` deliveries have no automated driver timeout; admins resolve them via `release-driver` or `force-cancel`.
   - Restaurants with `NULL` PostGIS location cannot be auto-dispatched and remain `READY`.
   - Only the latest driver coordinate (`current_location`) is persisted; customers see a 3-decimal coarse coordinate strictly while `OUT_FOR_DELIVERY`.
-  - Refunds on simulated local payments (`scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries until tested with a real test-mode capture ID; similarly, live `POST /api/v1/restaurants/{id}/orders` calls against external Razorpay returned `502` (`BAD_REQUEST_ERROR:Authentication failed`) in the latest local run when the dev keys were rejected by Razorpay (live E2E order lifecycle checks used SQL-seeded `PENDING_PAYMENT` orders + `scripts/simulate-payment.ps1`).
+  - Refunds on simulated local payments (`scripts/simulate-payment.ps1`) hit Razorpay's test API and safely record `FAILED` with bounded retries until tested with a real test-mode capture ID; live `POST /api/v1/restaurants/{id}/orders` calls against external Razorpay return `502` if dev Razorpay keys are rejected, and succeeded (`201`) in the latest `scripts/e2e.ps1` runs with valid test-mode keys in `application-dev.yaml`.
   - CSRF is disabled because mutating endpoints require `Authorization: Bearer` headers while the `HttpOnly; SameSite=Lax` cookie applies only to `GET`/`HEAD` requests.
 
 ---
 
 ## Roadmap
 
-1. **Phase 8 (in progress)**: Run the existing PowerShell API E2E script (`scripts/e2e.ps1`) against a fresh `fooddelivery_e2e`, complete the final release audit, and assess merge readiness. The consistency-pass attempt did not reach script execution.
+1. **Phase 8 (in progress)**: Scripted PowerShell API E2E (`scripts/e2e.ps1`) passed on fresh `fooddelivery_e2e`; final release audit, JUnit/Vitest re-runs on the release commit, and merge to `main` remain pending.
 2. **Post-MVP Hardening**: Same-transaction `notification_outbox` persistence, pluggable SMTP/SES + Twilio providers, pending-payment checkout resumption, automated driver assignment timeout/re-dispatch, and opening-hour checkout enforcement.
